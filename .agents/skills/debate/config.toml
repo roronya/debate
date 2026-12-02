@@ -1,0 +1,16 @@
+judges = 1
+max_issues = 2
+max_exchanges = 5
+verification_mode = "evidence_critical"
+
+[limits]
+opening = 1500
+question = 200
+answer = 400
+attack = 1000
+defense = 1000
+summary = 1000
+
+[research]
+preparation_queries = 10
+attack_queries = 3

@@ -1,0 +1,74 @@
+# JSON形式
+
+各公開手番で、サブエージェントは該当する単一のJSONオブジェクトを返す。 `add` に渡すのは payload だけ。発言本文 `text` は逐語で保存する。IDは再利用しない。IDの接尾辞は1〜6桁。衝突防止の例として肯定の証拠と反駁は奇数、否定は偶数を使う。全例は架空。
+
+## 立論 `opening`
+
+- `text` は本文。肯定だけ `plan: {"definition":"…","implementation":"…"}` を持つ。対象IDは `PLAN`。
+- `issues` は `{"id":"A-1","label":"…","points":{…}}` の配列。否定は `N-1` など。 `points` のキーは肯定で `inherency`, `significance`, `solvency`、否定で `uniqueness`, `link`, `impact`。各点は `{"claim":"…","warrant":"…","grounds":[…]}`。論証の対象IDは `A-1.solvency` の形式。
+- `grounds` の各要素は `{"type":"evidence","content":"この論証で原文が示す事実","evidence_ids":["E-1"]}`。 `type` は `evidence`・`general_knowledge`・`assumption`・`inference`。 `evidence` の場合のみ1件以上の出典IDを記入し、他は空配列。
+- `evidence` は新規提出の配列。各要素は以下のとおり。 `location`、出典の `author`・`publisher`・`published_at` は原典で分かる範囲で記載。 `retrieved_at` は YYYY-MM-DD。既出証拠は既存IDで参照し、再登録しない。
+
+```json
+{"id":"E-1","source":{"type":"paper","title":"資料名","uri":"https://example.org/study","retrieved_at":"2026-01-01","author":"著者名","publisher":"発行主体","published_at":"2025-01-01"},"excerpt":"原文を短く正確に引用","location":"第3節","context":"前後の文脈と調査対象"}
+```
+
+`source.type` は現行の公開情報では `web` または `paper`。
+
+## 質疑 `question`、`answer`、`stop`
+
+- 質問 `{"text":"…","exchange":1,"targets":["A-1.solvency","E-1"]}`。対象は回答側の立論の証明点・提出証拠、または質問先が肯定なら `PLAN`。
+- 回答 `{"text":"…","exchange":1}`。
+- 早期終了の返答は `STOP`。司会は `add stop <phase> <actor>` に `{}` を渡す。未回答の質問がある状態では終了できない。
+
+## 攻撃 `attack` と防御 `defense`
+
+- 攻撃 `{"text":"…","rebuttals":[…],"evidence":[]}`。
+- 防御 `{"text":"…","rebuttals":[…],"clarifications":[]}`。 `clarifications` の要素は `{"evidence_id":"E-1","text":"既出資料の補足"}`。補足した資料は同じ防御の `grounds` で引用。
+- `rebuttals` の各要素は以下のとおり。攻撃は相手の証明点またはプラン、防御は相手の既出攻撃 `R-*` に紐づける。証拠の信頼性・歪曲への攻撃は `target_evidence_id` を必須とし、その他は必要に応じて付ける。
+
+```json
+{"id":"R-2","target_id":"A-1.solvency","target_type":"warrant","attack_type":"source_credibility","target_evidence_id":"E-1","claim":"反論の主張","warrant":"反論の理由付け","grounds":[{"type":"inference","content":"根拠","evidence_ids":[]}]}
+```
+
+- `target_type` は `claim`、`data`、`warrant`。 `attack_type` は `logical_refutation`、`counter_evidence`、`source_credibility`、`methodological_flaw`、`misrepresentation`、`insufficient_evidence`、`turnaround`。
+
+## 総括 `summary`
+
+`{"text":"…","references":["A-1.solvency","R-2","N-1"]}`。参照は既出の論点・証明点・反駁・証拠・プランのみ。
+
+## 投票 `vote`
+
+- `winner` は `affirmative` または `negative`。 `comparison` に全体の比較衡量。 `decisive_ids` は既出IDの配列。 `uncertainties` は残る不確実性の文字列配列。
+- `issues` は立論の全論点IDをキーとするオブジェクト。値は次の形式。 `points` は対応する証明点のキー3つ全てを記入。 `status` は `established`、`partial`、`failed`。
+- `assessments` は提出済み証拠の全IDをキーとするオブジェクト。証拠未提出なら `{}`。 `status` は原文との照合ができた `verified`、原文を確認できなかった `unverified`、原文に反した `contradicted`。9軸全てに所見を記入し、確認に至っていない軸は理由を添える。 `checks` は照合URLと結果、または `"uri":null` と検索語・照会不能の理由を含む。原文照合を主張する場合はURL必須。
+
+```json
+{
+  "winner":"negative",
+  "comparison":"討論全体を比較した判定理由",
+  "decisive_ids":["A-1.solvency"],
+  "uncertainties":["確認できなかった条件"],
+  "issues":{
+    "A-1":{
+      "status":"failed","reason":"立証理由","evidence":"証拠の扱い","clash":"攻防の優劣",
+      "magnitude":"影響の大きさ","likelihood":"発生可能性","timeframe":"時間軸","weighing":"比較衡量",
+      "points":{
+        "inherency":{"status":"partial","reason":"…"},
+        "significance":{"status":"partial","reason":"…"},
+        "solvency":{"status":"failed","reason":"…"}
+      }
+    }
+  },
+  "assessments":{
+    "E-1":{
+      "status":"unverified",
+      "axes":{"authenticity":"…","authority":"…","methodology":"…","recency":"…","independence":"…","relevance":"…","fidelity":"…","sufficiency":"…","corroboration":"…"},
+      "checks":[{"uri":null,"query":"資料名と著者名","finding":"原著を特定できなかった"}],
+      "effect":"中心的な事実の重みを下げた"
+    }
+  }
+}
+```
+
+否定側の攻撃に `target_id: "PLAN"` がある場合、投票に `plan_evaluation` を含め、該当する攻撃IDをすべてキーにする。各値は `{"status":"partial","reason":"反駁と防御を比較した理由","effect":"関連論点や最終判定への影響"}`。立証状況はプランに対する反駁自体について `established`、`partial`、`failed` を使う。直接の反駁がない試合ではこのフィールドを省略する。

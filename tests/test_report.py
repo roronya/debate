@@ -1,0 +1,137 @@
+"""Tests for the standalone report's data and safe HTML packaging."""
+from copy import deepcopy
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from test_debate import A, N, SKILL, Debate, add, complete_public, jsonline, vote
+from report import collect, render_report
+
+
+def finish(judges):
+    debate = complete_public(judges)
+    add(debate, payload=dict(text="比較します。", references=["R-4", "A-1"]))
+    winners = [N, A, N, A, N][:judges]
+    for index, winner in enumerate(winners, 1):
+        ballot = vote(winner)
+        ballot["comparison"] = f"独立の判定理由 {index}"
+        add(debate, payload=ballot)
+    return debate
+
+
+def save(session, debate):
+    log = session / "transcript.jsonl"
+    log.write_text(jsonline(debate.header) + "".join(map(jsonline, debate.events)), encoding="utf-8")
+    return log
+
+
+def contested_plan():
+    original = complete_public()
+    revised = Debate(deepcopy(original.header))
+    for event in deepcopy(original.events):
+        if event["kind"] == "attack" and event["actor"] == N:
+            challenge = event["payload"]["rebuttals"][0]
+            challenge.update(target_id="PLAN", attack_type="logical_refutation")
+            challenge.pop("target_evidence_id")
+        revised.add(event)
+    add(revised, payload=dict(text="比較します。", references=["R-2", "PLAN"]))
+    ballot = vote(N)
+    ballot["plan_evaluation"] = {"R-2": dict(status="partial", reason="実施時期に制約がある", effect="便益の実現時期に影響する")}
+    return revised, ballot
+
+
+class ReportTest(unittest.TestCase):
+    def test_one_and_five_judges_preserve_individual_findings(self):
+        for count in (1, 5):
+            with self.subTest(count=count), tempfile.TemporaryDirectory() as folder:
+                session = Path(folder)
+                log = save(session, finish(count))
+                before = log.read_bytes()
+                report = collect(session, "en")
+                self.assertEqual(N, report["winner"])
+                ballots = [item["payload"] for item in report["events"] if item["kind"] == "vote"]
+                self.assertEqual(count, len(ballots))
+                self.assertEqual(count, len({v["comparison"] for v in ballots}))
+                if count == 5:
+                    self.assertEqual({"failed", "established"}, {v["issues"]["A-1"]["status"] for v in ballots})
+                self.assertFalse(any(e["kind"] in {"prepare", "strategy", "restart"} for e in report["events"]))
+                self.assertEqual(before, log.read_bytes())
+                html = render_report(session, "en")
+                self.assertIn('<html lang="en">', html)
+                self.assertIn("Content-Security-Policy", html)
+                self.assertIn("S-0004", html)
+
+    def test_missing_and_malformed_records_use_backups_without_declaring_a_winner(self):
+        with tempfile.TemporaryDirectory() as folder:
+            session = Path(folder)
+            (session / "evidence.jsonl").write_text(jsonline({"id":"E-8", "source":{"title":"保全資料"}}))
+            (session / "judgments.json").write_text(json.dumps({"J1":vote()}))
+            data = collect(session, "ja")
+            self.assertTrue(data["incomplete"])
+            self.assertIsNone(data["winner"])
+            self.assertFalse(data["events"])
+            self.assertEqual(data["backupEvidence"][0]["id"], "E-8")
+            self.assertNotIn("J1", render_report(session).split('<script id="report-data" type="application/json">', 1)[1].split("</script>", 1)[0])
+
+            log = save(session, finish(1))
+            with log.open("a", encoding="utf-8") as handle:
+                handle.write('{"kind":"attack","payload":{"text":NaN}}\n{"kind":')
+            broken = collect(session, "ja")
+            self.assertTrue(broken["incomplete"])
+            self.assertEqual(2, broken["malformed"])
+            self.assertIsNone(broken["winner"])
+            self.assertTrue(any(e["kind"] == "opening" for e in broken["events"]))
+            self.assertIn("保全資料", render_report(session))
+
+    def test_untrusted_markup_cannot_terminate_the_data_element(self):
+        with tempfile.TemporaryDirectory() as folder:
+            session = Path(folder)
+            debate = finish(1)
+            stimulus = '</script><img src=x onerror="alert(1)"> & data'
+            debate.header["topic"] = stimulus
+            save(session, debate)
+            result = render_report(session)
+            self.assertNotIn(stimulus, result)
+            opening = '<script id="report-data" type="application/json">'
+            embedded = result.split(opening, 1)[1].split("</script>", 1)[0]
+            self.assertEqual(stimulus, json.loads(embedded)["header"]["topic"])
+
+    def test_plan_attack_requires_findings_for_new_votes_and_replays_older_votes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            session = Path(folder)
+            debate, ballot = contested_plan()
+            save(session, debate)
+            engine = [sys.executable, str(SKILL / "scripts/debate.py"), str(session), "add", "vote", "11", "J1"]
+            rejected = subprocess.run(engine, input=jsonline(vote(N)), text=True, capture_output=True)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn("plan_evaluation", rejected.stderr)
+            mismatched = dict(ballot, plan_evaluation={"R-1": ballot["plan_evaluation"]["R-2"]})
+            rejected = subprocess.run(engine, input=jsonline(mismatched), text=True, capture_output=True)
+            self.assertNotEqual(rejected.returncode, 0)
+            subprocess.run(engine, input=jsonline(ballot), text=True, check=True, capture_output=True)
+            data = collect(session, "ja")
+            self.assertEqual(N, data["winner"])
+            self.assertEqual(ballot["plan_evaluation"], data["events"][-1]["payload"]["plan_evaluation"])
+
+            add(debate, payload=vote(N))
+            save(session, debate)
+            legacy = collect(session, "ja")
+            self.assertEqual(N, legacy["winner"])
+            self.assertNotIn("plan_evaluation", legacy["events"][-1]["payload"])
+
+    def test_audio_is_optional_and_embedded_locally(self):
+        with tempfile.TemporaryDirectory() as folder:
+            session = Path(folder)
+            self.assertIsNone(collect(session, "ja")["audio"])
+            (session / "audio-digest.wav").write_bytes(b"RIFFtest")
+            self.assertIsNone(collect(session, "ja")["audio"])
+            save(session, finish(1))
+            self.assertEqual("data:audio/wav;base64,UklGRnRlc3Q=", collect(session, "ja")["audio"])
+            self.assertIn("data:audio/wav;base64,UklGRnRlc3Q=", render_report(session))
+
+
+if __name__ == "__main__":
+    unittest.main()
