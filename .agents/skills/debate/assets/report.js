@@ -29,7 +29,7 @@ const labels = {
   differences:["ジャッジ間の見解の相違","Differences between judges"],
   splitVotes:["投票先が分かれました。各ジャッジの比較衡量を参照できます。","The vote was split. Each judge’s weighing is shown."],
   agreed:["記録された投票先と立証状況は一致しています。各ジャッジの評価理由は下に表示します。","Recorded votes and findings agree. Individual reasons are available below."],
-  audio:["音声ダイジェスト","Audio digest"], warning:["一部の記録が欠けています。取得できた内容を表示しています。","Some records are missing. Available material is shown."],
+  warning:["一部の記録が欠けています。取得できた内容を表示しています。","Some records are missing. Available material is shown."],
   none:["記録なし","No record"], noneFound:["一致する発言はありません。","No matching speeches."],
   reference:["参照","Reference"], original:["元の発言","Original speech"], related:["関連する論証と発言","Related arguments and speeches"],
   challenge:["証拠への反駁","Evidence challenges"], evidenceJudgment:["ジャッジの信頼性評価","Judges’ evidence assessments"],
@@ -338,8 +338,6 @@ function overview() {
     const finding = links.issues.get(id);
     return `${finding ? anchor("clash",id,issueLabel(finding)) : reference(id)} <span class="muted">· ${h(judges.join(", "))}</span>`;
   });
-  const audio = typeof data.audio === "string" && /^data:audio\/(mpeg|mp4|ogg|wav|webm);base64,[A-Za-z0-9+/=]+$/.test(data.audio)
-    ? `<section class="card"><h2>${msg("audio")}</h2><audio controls preload="none" src="${h(data.audio)}"></audio></section>` : "";
   const conditions = list(obj(data.header).conditions);
   const summary = list(obj(data.summary)[state.lang]).filter(str);
   const assessment = summary.length ? `<section class="card"><h2>${state.lang === "en" ? "Overall assessment" : "総評"}</h2>
@@ -348,7 +346,7 @@ function overview() {
         index % 2 ? reference(part) : h(part)).join("");
       return `<p>${linkedText}</p>`;
     }).join("")}</section>` : "";
-  return `${summaryCards}${assessment}${audio}<section class="card"><h2>${msg("plan")}</h2>
+  return `${summaryCards}${assessment}<section class="card"><h2>${msg("plan")}</h2>
     ${Object.keys(plan).length ? planText() + speechLink(links.nodes.get("PLAN")?.event) : empty()}
     ${conditions.length ? `<h3>${msg("conditions")}</h3>${items(conditions,h)}` : ""}</section>
     <section class="card"><h2>${msg("issues")}</h2>${issueList || empty()}</section>
