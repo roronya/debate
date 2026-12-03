@@ -1,5 +1,5 @@
-judges = 1
-max_issues = 2
+judges = 5
+max_issues = 3
 max_exchanges = 5
 verification_mode = "evidence_critical"
 
