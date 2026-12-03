@@ -1,17 +1,21 @@
-"""Serve a read-only public debate projection on the loopback interface."""
+"""Serve the public debate projection and completed report in a browser."""
 import argparse
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from ipaddress import IPv4Address, IPv4Network
 import json
 import math
 import os
+from secrets import token_urlsafe
 from socketserver import TCPServer
 from pathlib import Path
 import threading
 from urllib.parse import parse_qs, urlsplit
 
 from debate import Debate, DIGEST_TYPES, atomic_write
-from report import audio_data, invalid_constant, render_html, render_report, speech_record
+from report import audio_data, invalid_constant, overview_summary, render_html, render_report, speech_record
+
+PRIVATE_NETWORKS = tuple(map(IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10")))
 
 SPEECH_TYPES = {
     "opening": "ARGUMENT_PRESENTED", "question": "QUESTION_ASKED", "answer": "QUESTION_ANSWERED",
@@ -134,8 +138,16 @@ class Feed:
     def page(self, snapshot):
         payload = dict(language=self.language, header=snapshot["header"], events=[],
                        phaseLabels=snapshot["phase_labels"], winner=None, audio=None,
-                       live={"interval": self.interval, "stream": snapshot["stream"], "state": snapshot["state"]})
+                       live={"interval": self.interval, "stream": snapshot["stream"], "state": snapshot["state"],
+                             "reportAvailable": True})
         return render_html(payload, self.language, live=True)
+
+    def report(self, snapshot):
+        payload = dict(language=self.language, header=snapshot["header"],
+                       phaseLabels=snapshot["phase_labels"], winner=snapshot["winner"],
+                       events=[update["speech"] for update in snapshot["updates"] if "speech" in update],
+                       audio=snapshot["audio"], summary=overview_summary(self.session))
+        return render_html(payload, self.language)
 
     def events(self, snapshot, stream, after):
         updates = snapshot["updates"]
@@ -150,9 +162,10 @@ class Feed:
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, session, port, interval, language):
+    def __init__(self, session, port, interval, language, listen="127.0.0.1"):
         self.feed = Feed(session, interval, language)
-        super().__init__(("127.0.0.1", port), Handler)
+        self.path_prefix = "" if listen == "127.0.0.1" else f"/{token_urlsafe(24)}"
+        super().__init__((listen, port), Handler)
 
     def server_bind(self):
         # HTTPServer's normal bind performs a reverse DNS lookup.
@@ -174,8 +187,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(content)
 
     def do_GET(self):
-        host = f"127.0.0.1:{self.server.server_port}"
-        if self.headers.get("Host") not in (host, "127.0.0.1"):
+        host = self.server.server_name
+        if self.headers.get("Host") not in (f"{host}:{self.server.server_port}", host):
             self.send_error(403)
             return
         try:
@@ -183,11 +196,16 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             self.send_error(400)
             return
-        if target.path == "/events" and self.headers.get("Sec-Fetch-Site") == "cross-site":
-            self.send_error(403)
-            return
-        if target.scheme or target.netloc or target.path not in ("/", "/events"):
+        prefix = self.server.path_prefix
+        if target.scheme or target.netloc or not target.path.startswith(prefix + "/"):
             self.send_error(404)
+            return
+        path = target.path[len(prefix):]
+        if path not in ("/", "/events", "/report.html"):
+            self.send_error(404)
+            return
+        if path == "/events" and self.headers.get("Sec-Fetch-Site") == "cross-site":
+            self.send_error(403)
             return
         try:
             snapshot = self.server.feed.read()
@@ -197,8 +215,18 @@ class Handler(BaseHTTPRequestHandler):
         if not snapshot:
             self.send_error(503, "Waiting for the first committed event")
             return
-        if target.path == "/":
+        if path == "/":
             self.send(200, self.server.feed.page(snapshot), "text/html; charset=utf-8")
+        elif path == "/report.html":
+            if not snapshot["winner"]:
+                self.send_error(404, "Report available after the result is final")
+                return
+            try:
+                report = self.server.feed.report(snapshot)
+            except (ValueError, OSError):
+                self.send_error(503, "Report temporarily unavailable")
+                return
+            self.send(200, report, "text/html; charset=utf-8")
         else:
             try:
                 query = parse_qs(target.query, max_num_fields=4)
@@ -236,6 +264,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("session", type=Path)
     parser.add_argument("--port", type=int, default=8765, help="use 0 for an available port")
+    parser.add_argument("--listen", type=IPv4Address, default="127.0.0.1",
+                        help="private IPv4 address for a token-protected viewing URL")
     parser.add_argument("--interval", type=float, default=1, help="poll interval in seconds")
     parser.add_argument("--lang", choices=("ja", "en"), default="ja")
     args = parser.parse_args()
@@ -243,8 +273,10 @@ def main():
         parser.error("initialize the session before starting the spectator server")
     if not math.isfinite(args.interval) or not 0.1 <= args.interval <= 60:
         parser.error("--interval must be between 0.1 and 60 seconds")
-    with Server(args.session, args.port, round(args.interval * 1000), args.lang) as server:
-        print(f"http://127.0.0.1:{server.server_port}/", flush=True)
+    if str(args.listen) != "127.0.0.1" and not any(args.listen in network for network in PRIVATE_NETWORKS):
+        parser.error("--listen must be 127.0.0.1 or a private IPv4 address")
+    with Server(args.session, args.port, round(args.interval * 1000), args.lang, str(args.listen)) as server:
+        print(f"http://{server.server_name}:{server.server_port}{server.path_prefix}/", flush=True)
         stop = threading.Event()
         publisher = threading.Thread(target=publish_completed, args=(server, stop), daemon=True)
         publisher.start()

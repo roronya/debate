@@ -53,7 +53,17 @@ python3 .agents/skills/debate/scripts/report.py sessions/<session-id>
 python3 .agents/skills/debate/scripts/spectate.py sessions/<session-id> --port 8765
 ```
 
-表示されたURLを同じ端末のブラウザで開きます。観戦画面は127.0.0.1でのみ待ち受け、既定で1秒ごとに確定したイベントを取得します。`--port 0` は空いているポートを選び、`--interval 2` は取得間隔を2秒にします。画面を開き直すと、それまでの公開イベントを復元します。観戦を終了するにはサーバー側でCtrl+Cを押します。サーバーの起動、停止、再起動は試合進行から独立しています。観戦画面の接続切断と試合の中断は別に表示します。試合の中断・再開は、司会が現在フェーズで空のpayloadを付けて `add error <phase> moderator` / `add resume <phase> moderator` を記録したときに反映します。
+表示されたURLを同じ端末のブラウザで開きます。サーバーは既定で127.0.0.1に待ち受け、観戦画面は1秒ごとに確定したイベントを取得します。`--port 0` は空いているポートを選び、`--interval 2` は取得間隔を2秒にします。画面を開き直すと、それまでの公開イベントを復元します。観戦を終了するにはサーバー側でCtrl+Cを押します。サーバーの起動、停止、再起動は試合進行から独立しています。観戦画面の接続切断と試合の中断は別に表示します。試合の中断・再開は、司会が現在フェーズで空のpayloadを付けて `add error <phase> moderator` / `add resume <phase> moderator` を記録したときに反映します。
+
+### iPhoneから観戦する
+
+MacとiPhoneを同じWi‑Fiに接続し、`--listen` にMacのWi‑FiのIPv4アドレスを指定します。Macでは「システム設定 → Wi‑Fi → 詳細 → TCP/IP」で確認できます。
+
+```sh
+python3 .agents/skills/debate/scripts/spectate.py sessions/<session-id> --port 0 --listen <MacのIPv4アドレス>
+```
+
+表示されたリンクをiPhoneのChatGPTから開き、Safariで観戦します。結果確定後は画面の「完成レポートを開く」から、概要・争点・フロー・証拠・議事録を閲覧できます。観戦URLの末尾に `report.html` を足して直接開くこともできます。リンクには起動ごとに変わる閲覧用トークンが入ります。自分の端末間で扱い、信頼できるネットワーク上で使ってください。別のネットワークから開くには、両端末間で到達できるプライベートVPNなどが必要です。閲覧中はMacと観戦サーバーを起動しておきます。
 
 進行中の観戦画面は `transcript.jsonl` の確定済み行だけを配信します。新しい記録にはID・連番・UTC時刻が付きます。個人票はすべての票が正本にそろった段階で一括公開します。旧セッションには発言時刻のないものがあり、取得できる時刻だけを表示します。音声をリアルタイム画面に反映するには、判定確定後に公開用ファイル（例 `audio-digest.wav`）をセッション直下に置いて登録します。
 
