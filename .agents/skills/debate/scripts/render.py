@@ -193,27 +193,48 @@ details{border-bottom:1px solid #d5dad4;background:white;padding:0 .6rem .45rem}
 
 
 def rebuttal_matrix(debate, phases, events):
-    parts = ['<h2>論点別フロー</h2><div class="scroll"><table><thead><tr><th>論点</th>']
-    parts.extend(f"<th>{label}</th>" for _, _, label, _ in phases)
+    nodes_by_point = {}
+    roots = {}
+    for key, node in debate.nodes.items():
+        root = roots[node["target_id"]] if "target_id" in node else key
+        roots[key] = root
+        nodes_by_point.setdefault(root, {})[key] = node
+
+    replies = {(e["phase"], e["payload"]["exchange"]): e["payload"]["text"]
+               for e in events if e["kind"] == "answer"}
+    questions = [e for e in events if e["kind"] == "question"]
+
+    def row(heading, nodes, extra_targets=()):
+        question_targets = nodes.keys() | set(extra_targets) | {
+            evidence for node in nodes.values() for evidence in node["evidence_ids"]
+        }
+        cells = {}
+        for key, node in nodes.items():
+            content = node_view(key, node) if key != "PLAN" else anchor("PLAN", "確定プラン")
+            cells.setdefault(node["phase"], []).append(content)
+        for event in questions:
+            payload = event["payload"]
+            if question_targets.intersection(payload["targets"]):
+                phase = event["phase"]
+                reply = replies.get((phase, payload["exchange"]), "未回答")
+                cells.setdefault(phase, []).append(f'<p>{escape(payload["text"])}</p><p>{escape(reply)}</p>')
+        return heading + "".join(f'<td>{"".join(cells.get(phase, []))}</td>'
+                                 for phase in range(1, len(phases) + 1)) + "</tr>"
+
+    parts = ['<h2>論点別フロー</h2><div class="scroll"><table><thead><tr><th scope="col">論点</th>']
+    parts.extend(f'<th scope="col">{escape(label)}</th>' for _, _, label, _ in phases)
     parts.append("</tr></thead><tbody>")
-    for issue_id, issue in {"PLAN": {"label": "定義とプラン"}, **debate.issues}.items():
-        nodes = {key: node for key, node in debate.nodes.items() if node["issue"] == issue_id}
-        parts.append(f'<tr><th id="issue-{issue_id}">{escape(issue["label"])}</th>')
-        for phase in range(1, len(phases) + 1):
-            content = [node_view(key, node) if key != "PLAN" else anchor("PLAN", "確定プラン")
-                       for key, node in nodes.items() if node["phase"] == phase]
-            for event in events:
-                payload = event["payload"]
-                if event["phase"] == phase and event["kind"] == "question" and (
-                    set(payload["targets"]) & (nodes.keys() | {
-                        evidence for node in nodes.values() for evidence in node["evidence_ids"]
-                    })
-                ):
-                    reply = next((e["payload"]["text"] for e in events if e["phase"] == phase
-                                  and e["kind"] == "answer" and e["payload"]["exchange"] == payload["exchange"]), "未回答")
-                    content.append(f'<p>{escape(payload["text"])}</p><p>{escape(reply)}</p>')
-            parts.append("<td>" + "".join(content) + "</td>")
-        parts.append("</tr>")
+    if "PLAN" in nodes_by_point:
+        parts.append(row('<tr><th scope="row">定義とプラン</th>', nodes_by_point["PLAN"]))
+    for issue_id, issue in debate.issues.items():
+        label = escape(issue["label"])
+        for index, key in enumerate(issue["points"]):
+            point = f"{issue_id}.{key}"
+            marker = f' id="issue-{escape(issue_id)}"' if index == 0 else ""
+            heading = f'<tr{marker}><th scope="row"><strong>{label}</strong><br>{escape(name(key))}</th>'
+            parts.append(row(heading, nodes_by_point[point]))
+        if any(issue_id in event["payload"]["targets"] for event in questions):
+            parts.append(row(f'<tr><th scope="row">{label}（論点全体）</th>', {}, {issue_id}))
     return "".join(parts) + "</tbody></table></div>"
 
 
@@ -305,7 +326,7 @@ def flow_sheet(debate, phases):
         parts += [f'<section id="PLAN"><h2>肯定側の確定プラン</h2><p>{escape(debate.plan["definition"])}</p>',
                   f'<p>{escape(debate.plan["implementation"])}</p></section>']
     events = debate.public()["events"]
-    if debate.issues:
+    if debate.issues or (debate.modern and debate.plan):
         parts.append(matrix(debate, phases, events))
     parts.append("<h2>発言の時系列</h2>")
     for number, (_, _, label, _) in enumerate(phases, 1):

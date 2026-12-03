@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from html.parser import HTMLParser
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -174,6 +175,13 @@ class ProtocolTest(unittest.TestCase):
         outputs = render(debate, debate.phases, A, N)
         self.assertIn("Q-2-1", outputs["transcript.md"])
         self.assertIn("裁定", outputs["flow-sheet.html"])
+        rows = outputs["flow-sheet.html"].split("</tr>")
+        solvency = next(row for row in rows if 'id="A-1.solvency"' in row)
+        self.assertIn("問題解決性</th>", solvency)
+        self.assertIn('href="#R-4"', solvency)
+        self.assertEqual(["R-2", "R-1", "R-4", "R-3"], re.findall(r'id="(R-\d+)"', solvency))
+        significance = next(row for row in rows if 'id="A-1.significance"' in row)
+        self.assertNotIn('id="R-', significance)
         self.assertIn("比較基準", outputs["result.md"])
 
     def test_rejudge_assigns_independent_tasks_and_requires_review(self):

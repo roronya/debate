@@ -9,12 +9,12 @@ description: 指定された政策論題について、独立サブエージェ�
 
 | 操作 | Codex | Claude Code |
 |---|---|---|
-| 新規コンテキストのサブエージェント生成 | サブエージェント生成 | Agent ツール（`fork` ではなく新規エージェント） |
+| 新規コンテキストのサブエージェント生成 | `spawn_agent` に `fork_turns: "none"` を指定 | Agent ツールで新規エージェントを生成 |
 | 同じIDへの継続指示 | 同じエージェントへの入力 | `SendMessage`（`to` に生成時のエージェントIDを指定） |
 | 待機 | 完了待機 | 完了通知を待つ。ポーリングしない |
 | Web検索・原典閲覧 | Web検索・ブラウズ | `WebSearch`、`WebFetch` |
 
-Claude Code では、サブエージェントに本ファイルや会話履歴を渡さず、役割指示と `public` のスナップショットだけを渡す。`<skill>` は `.agents/skills/debate`（Claude Code では `.claude/skills/debate` も同じ実体）を指す。
+どちらの環境でも、陣営・審判・交代要員には、該当する役割・手番の指示と `public` のスナップショットだけを渡す。必要なルールと返答形式は役割指示に含める。`<skill>` は `.agents/skills/debate`（Claude Code では `.claude/skills/debate` も同じ実体）を指す。
 
 論題とユーザーが明示した条件をそのまま使用する。引数のない呼び出しでは論題を聞く。肯定側が定義と具体的プランを初回立論で確定する。勝敗は競技上の判定としてのみ扱う。
 

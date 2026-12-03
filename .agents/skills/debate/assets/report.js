@@ -145,7 +145,7 @@ function indexRecords() {
     if (p.plan && typeof p.plan === "object") {
       plan = obj(p.plan);
       links.issues.set("PLAN", {id:"PLAN", label:"", side:event.actor, points:{}, origin:event});
-      links.nodes.set("PLAN", {id:"PLAN", issue:"PLAN", side:event.actor, event, kind:"opening", grounds:[]});
+      links.nodes.set("PLAN", {id:"PLAN", issue:"PLAN", root:"PLAN", side:event.actor, event, kind:"opening", grounds:[]});
     }
     for (const raw of list(p.issues)) {
       const issue = obj(raw);
@@ -155,7 +155,7 @@ function indexRecords() {
       for (const key of Object.hasOwn(points,event.actor) ? points[event.actor] : Object.keys(entries)) {
         if (!(key in entries)) continue;
         const id = `${issue.id}.${key}`;
-        links.nodes.set(id, {...obj(entries[key]), id, issue:issue.id, side:event.actor, event, kind:"opening", key});
+        links.nodes.set(id, {...obj(entries[key]), id, issue:issue.id, root:id, side:event.actor, event, kind:"opening", key});
       }
     }
   }
@@ -165,7 +165,7 @@ function indexRecords() {
       const rebuttal = obj(raw);
       if (!str(rebuttal.id)) continue;
       const target = links.nodes.get(rebuttal.target_id);
-      links.nodes.set(rebuttal.id, {...rebuttal, issue:target?.issue ?? "", event, side:event.actor, kind:event.kind});
+      links.nodes.set(rebuttal.id, {...rebuttal, issue:target?.issue ?? "", root:target?.root, event, side:event.actor, kind:event.kind});
     }
   }
   for (const item of list(data.backupEvidence).map(obj)) {
@@ -252,7 +252,7 @@ function argument(node, target=false, showId=false) {
     ? `<details data-remember="clash-grounds-${h(node.id)}"${state.expanded.get("clash-grounds-"+node.id) ? " open" : ""}><summary>${msg("warrant")} · ${msg("data")}</summary>${reasoning}</details>`
     : reasoning);
   return `<article class="argument" data-side="${h(node.side)}"${target ? ` id="${h(node.id)}" tabindex="-1"` : ""}>
-    <div class="meta">${node.key ? `${msg(node.key)} · ` : ""}${showId ? nodeLink(node) : h(node.id)} · ${speechLink(node.event)}</div>
+    <div class="meta">${node.key ? `${msg(node.key)} · ` : ""}${showId ? nodeLink(node) : h(node.id)} · ${target ? h(phaseName(node.event.phase)) + " · " : ""}${speechLink(node.event)}</div>
     ${targetLink}${body}${node.target_evidence_id ? evidenceLinks([node.target_evidence_id]) : ""}</article>`;
 }
 function findingDetails(finding) {
@@ -367,25 +367,29 @@ function exchangeView({q,a}) {
   ${block(q.payload.text) || empty("noText")}${a ? `<div class="meta">${msg("answer")} · ${speechLink(a)}</div>
   ${block(a.payload.text) || empty("noText")}` : empty()}</div>`;
 }
+function flowPoints(issue) {
+  return issue.id === "PLAN" ? [links.nodes.get("PLAN")] : argumentsFor(issue).filter(n => n.kind === "opening");
+}
+function flowBranch(node, replies) {
+  const children = replies.get(node.id) ?? [];
+  return argument(node,node.id !== "PLAN") + (children.length
+    ? `<ul class="flow-replies">${children.map(child => `<li>${flowBranch(child,replies)}</li>`).join("")}</ul>`
+    : "");
+}
 function flowCard(issue, initiallyOpen) {
-  const records = argumentsFor(issue);
-  const proof = issue.id === "PLAN" ? [links.nodes.get("PLAN")] : records.filter(n => n.kind === "opening");
-  const attacks = records.filter(n => n.kind === "attack");
-  const defense = records.filter(n => n.kind === "defense");
-  const dialogue = qaFor(issue);
-  const close = summariesFor(issue);
+  const replies = new Map();
+  for (const node of argumentsFor(issue)) {
+    if (!node.target_id) continue;
+    if (!replies.has(node.target_id)) replies.set(node.target_id, []);
+    replies.get(node.target_id).push(node);
+  }
+  const points = flowPoints(issue).map(point => point.id === "PLAN"
+    ? flowBranch(point,replies)
+    : `<section class="step"><h3>${msg(point.key)}</h3>${flowBranch(point,replies)}</section>`).join("");
   const step = (key, content) => `<section class="step"><h3>${msg(key)}</h3>${content || empty()}</section>`;
-  const opening = proof.map(n => argument(n,n.id !== issue.id)).join("");
-  const countermoves = attacks.map(item => {
-    const replies = defense.filter(node => node.target_id === item.id);
-    return `<div class="subcard">${argument(item,true)}<h4>${msg("defense")}</h4>
-    ${replies.map(node => argument(node,true)).join("") || empty()}</div>`;
-  }).join("");
-  const orphanDefense = defense.filter(node => !attacks.some(a => a.id === node.target_id));
   const findings = issue.id === "PLAN" ? planFindings("flow") : issueFindings(issue,"flow");
-  const body = `<div class="timeline">${step("opening",opening)}${step("qa",dialogue.map(exchangeView).join(""))}
-    ${data.phaseLabels.length === 8 ? step("rebuttal",records.filter(n => n.kind === "rebuttal").map(n => argument(n,true)).join("")) : step("attack",countermoves)}${data.phaseLabels.length !== 8 && (!attacks.length || orphanDefense.length) ? step("defense",orphanDefense.map(n => argument(n,true)).join("")) : ""}
-    ${step("summary",close.map(e => details(`flow-${issue.id}-${e.id}`, sidePill(e.actor), block(e.payload.text) + speechLink(e))).join(""))}
+  const body = `<div class="timeline">${points}${step("qa",qaFor(issue).map(exchangeView).join(""))}
+    ${step("summary",summariesFor(issue).map(e => details(`flow-${issue.id}-${e.id}`, sidePill(e.actor), block(e.payload.text) + speechLink(e))).join(""))}
     ${findings ? step(issue.id === "PLAN" ? "planEvaluation" : "judgments",findings) : ""}</div>`;
   return `<article id="${h(issue.id)}" tabindex="-1">${details("flow-"+issue.id,
     `${sidePill(issue.side)} ${h(issueLabel(issue))}`, body, initiallyOpen)}</article>`;
@@ -393,17 +397,30 @@ function flowCard(issue, initiallyOpen) {
 function matrix() {
   const cols = Array.from({length:data.phaseLabels.length}, (_,i) => i+1);
   const head = cols.map(p => `<th scope="col">${p} · ${h(phaseName(p))}</th>`).join("");
-  const rows = [...links.issues.values()].map(issue => {
+  const st = short => `<div class="subcard">${short}</div>`;
+  const row = (heading, entries) => {
     const staged = new Map();
-    const add = (phase, value) => staged.set(phase, (staged.get(phase) ?? "") + value);
-    const st = short => `<div class="subcard">${short}</div>`;
-    if (issue.id === "PLAN" && issue.origin) add(1, st(speechLink(issue.origin)));
-    for (const node of argumentsFor(issue)) add(node.event.phase, st(
-      `${node.key ? `<strong>${msg(node.key)}</strong> · ` : ""}${reference(node.id)}${block(node.claim)}`));
-    for (const entry of qaFor(issue)) add(entry.q.phase, exchangeView(entry));
-    for (const event of summariesFor(issue)) add(event.phase, st(speechLink(event)+block(event.payload.text)));
-    return `<tr><th scope="row">${anchor("flow",issue.id,issueLabel(issue))}</th>
+    for (const [phase, content] of entries) staged.set(phase, (staged.get(phase) ?? "") + content);
+    return `<tr><th scope="row">${heading}</th>
       ${cols.map(p => `<td>${staged.get(p) ?? "—"}</td>`).join("")}</tr>`;
+  };
+  const rows = [...links.issues.values()].map(issue => {
+    const records = argumentsFor(issue);
+    const issueLink = anchor("flow",issue.id,issueLabel(issue));
+    const dialogue = qaFor(issue).map(entry => [entry.q.phase,exchangeView(entry)]);
+    const close = summariesFor(issue).map(event => [event.phase,st(speechLink(event)+block(event.payload.text))]);
+    const pointRows = flowPoints(issue).map(point => {
+      const isPlan = point.id === "PLAN";
+      const entries = records.filter(node => node.root === point.id).map(node => [
+        node.event.phase,
+        st(reference(node.id) + (node.target_id ? ` → ${reference(node.target_id)}` : "") + block(node.claim))
+      ]);
+      if (isPlan) entries.unshift([point.event.phase,st(speechLink(point.event))], ...dialogue, ...close);
+      const heading = isPlan ? issueLink : `${issueLink}<br>${anchor("flow",point.id,t(point.key))}`;
+      return row(heading, entries);
+    }).join("");
+    const related = [...dialogue, ...close];
+    return pointRows + (issue.id !== "PLAN" && related.length ? row(issueLink, related) : "");
   }).join("");
   return rows ? `<p class="meta">${msg("matrixHint")}</p><div class="scroll" tabindex="0"><table><thead><tr>
     <th scope="col">${msg("issues")}</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>` : empty();
