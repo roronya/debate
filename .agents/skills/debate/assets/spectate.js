@@ -1,10 +1,11 @@
-/* Included only in the loopback-served version of the report. */
+/* Included only in the live version of the report. */
 Object.assign(labels, {
   live:["LIVE","LIVE"], judging:["判定中","Judging"], complete:["完了","Complete"], interrupted:["中断","Interrupted"],
   preparation:["準備","Preparation"], elapsed:["経過時間","Elapsed"], lastUpdate:["最終更新","Last update"],
   reconnecting:["接続が切れました。再接続しています。","Connection lost. Reconnecting…"],
   autoScroll:["議事録を自動スクロール","Auto-scroll transcript"], progress:["フェーズの進捗","Phase progress"],
-  judgesProgress:["確定した判定","Ballots recorded"], judgesStarted:["開始した審判","Judges started"]
+  judgesProgress:["確定した判定","Ballots recorded"], judgesStarted:["開始した審判","Judges started"],
+  openReport:["完成レポートを開く","Open completed report"]
 });
 let live = data.live.state;
 let stream = data.live.stream;
@@ -24,7 +25,8 @@ function buildStatus() {
   box.innerHTML = `<div class="live-row"><span id="live-badge" class="pill" role="status"></span>
     <strong id="live-phase"></strong><label class="live-follow"><input type="checkbox" id="live-follow"> ${msg("autoScroll")}</label></div>
     <ol class="live-steps" aria-label="${msg("progress")}">${steps}</ol>
-    <div class="live-row meta"><span id="live-elapsed"></span><span id="live-updated"></span><span id="live-judges"></span></div>
+    <div class="live-row meta"><span id="live-elapsed"></span><span id="live-updated"></span><span id="live-judges"></span>
+    <a id="live-report" href="report.html" hidden>${msg("openReport")}</a></div>
     <p id="live-connection" role="status" hidden>${msg("reconnecting")}</p>`;
   document.getElementById("live-follow").checked = follow;
   updateStatus();
@@ -65,6 +67,7 @@ function updateStatus() {
   setLabel("live-judges", live.phase === data.phaseLabels.length + 1
     ? `${t("judgesProgress")} · ${live.judged}/${live.judgeCount}　${t("judgesStarted")} · ${live.startedJudges}/${live.judgeCount}` : "");
   document.getElementById("live-connection").hidden = !disconnected;
+  document.getElementById("live-report").hidden = !data.live.reportAvailable || live.status !== "complete";
   clockStatus();
 }
 
@@ -137,7 +140,7 @@ function updateViews(newSpeeches,reset) {
 async function poll() {
   try {
     const query = new URLSearchParams({after:String(cursor), stream:initialSync ? "" : stream});
-    const response = await fetch("/events?"+query,{cache:"no-store",signal:AbortSignal.timeout(10000)});
+    const response = await fetch("events?"+query,{cache:"no-store",signal:AbortSignal.timeout(10000)});
     if (!response.ok) throw new Error("HTTP "+response.status);
     const incoming = await response.json();
     const reset = incoming.reset || stream !== incoming.stream;

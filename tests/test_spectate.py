@@ -168,7 +168,34 @@ class SpectatorTest(unittest.TestCase):
                 self.assertTrue(output.exists())
                 html = output.read_text()
                 self.assertIn("data:audio/wav;", html)
-                self.assertNotIn('fetch("/events?', html)
+                self.assertNotIn('fetch("events?', html)
+
+    def test_mobile_paths_require_token_and_report_requires_final_result(self):
+        with tempfile.TemporaryDirectory() as folder:
+            session = Path(folder)
+            log = session / "transcript.jsonl"
+            debate = complete_public()
+            add(debate, payload=dict(text="比較します。", references=["A-1"]))
+            log.write_bytes(journal(debate))
+            with spectator(session) as server:
+                prefix = server.path_prefix = "/viewer-token"
+                for path in ("/", "/events", "/report.html", f"{prefix}/transcript.jsonl", f"{prefix}123/"):
+                    self.assertEqual(get(server, path)[0], 404)
+                status, live = get(server, f"{prefix}/")
+                self.assertEqual(status, 200)
+                self.assertIn(b'fetch("events?"', live)
+                self.assertIn(b'href="report.html"', live)
+                self.assertEqual(get(server, f"{prefix}/events")[0], 200)
+                self.assertEqual(get(server, f"{prefix}/report.html")[0], 404)
+
+                add(debate, payload=vote(N))
+                log.write_bytes(journal(debate))
+                (session / "overview-summary.json").write_text('{"ja":["判定の総評"]}', encoding="utf-8")
+                status, report = get(server, f"{prefix}/report.html")
+                self.assertEqual(status, 200)
+                self.assertIn("判定の総評".encode(), report)
+                self.assertIn(b'"winner": "negative"', report)
+                self.assertNotIn(b'fetch("events?', report)
 
 
 if __name__ == "__main__":
