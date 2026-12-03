@@ -113,10 +113,8 @@ def render_report(session, language="ja"):
     return render_html(collect(session, language), language)
 
 
-def render_html(data, language, live=False):
+def render_html(data, language):
     settings = json.dumps(data, ensure_ascii=False, allow_nan=False)
-    connect = "connect-src 'self'; " if live else ""
-    client = ((ASSETS / "spectate.js").read_text(encoding="utf-8") if live else "")
     # The script element is a raw-text HTML context, including for JSON.
     settings = settings.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
     return (
@@ -126,13 +124,13 @@ def render_html(data, language, live=False):
         '<meta name="referrer" content="no-referrer">'
         '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
         "script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src data:; "
-        + connect + "base-uri 'none'; form-action 'none'\">"
+        "base-uri 'none'; form-action 'none'\">"
         "<title>ディベートレポート · Debate report</title><style>"
         + (ASSETS / "report.css").read_text(encoding="utf-8")
         + '</style></head><body><main id="report"></main>'
         '<noscript>このレポートの閲覧にはJavaScriptが必要です。 This report requires JavaScript.</noscript>'
         '<script id="report-data" type="application/json">' + settings + "</script><script>"
-        + (ASSETS / "report.js").read_text(encoding="utf-8") + "\n" + client + "</script></body></html>\n"
+        + (ASSETS / "report.js").read_text(encoding="utf-8") + "\n</script></body></html>\n"
     )
 
 

@@ -45,38 +45,16 @@ python3 .agents/skills/debate/scripts/report.py sessions/<session-id>
 
 判定後に公開登録した音声ダイジェストをプレイヤーに埋め込みます。登録名は `audio-digest`、`digest`、`audio_digest`、拡張子はmp3、m4a、ogg、wav、webmです。旧セッションの静的レポートでは、従来どおり対応する音声が1つだけなら別名でも埋め込みます。レポート生成と表示はローカルで動作します。原典リンクを開くと、その発行元のサイトに移動します。
 
+音声を追加するには `audio-digest.wav` などをセッション直下に置き、判定フェーズを指定して登録した後、`report.py` を再実行します。判定フェーズは新規セッションでは `9`、旧形式では `11` です。
+
+```sh
+printf '%s' '{"filename":"audio-digest.wav"}' | python3 .agents/skills/debate/scripts/debate.py sessions/<session-id> add audio_digest_generated 9 moderator
+```
+
 ## チャットで試合を観戦する
 
 試合を依頼したチャットに、司会が試合開始、確定した立論・反駁と質疑の要点、判定の進捗を順に投稿します。全票が揃うと、勝敗と票数を同じチャットで確認できます。外出先のiPhoneでもそのチャットを開けば実況を読めます。Macと同じWi‑FiやVPNに接続する必要はありません。
 
-### ブラウザ観戦を手動で始める
-
-ブラウザの観戦画面も使えます。セッションの初期化後に別のターミナルで次のコマンドを実行します。Claude Codeからサーバーを起動する場合は、サンドボックスや権限設定でローカルの待受を許可してください。
-
-```sh
-python3 .agents/skills/debate/scripts/spectate.py sessions/<session-id> --port 8765
-```
-
-表示されたURLを同じ端末のブラウザで開きます。サーバーは既定で127.0.0.1に待ち受け、観戦画面は1秒ごとに確定したイベントを取得します。`--port 0` は空いているポートを選び、`--interval 2` は取得間隔を2秒にします。画面を開き直すと、それまでの公開イベントを復元します。観戦を終了するにはサーバー側でCtrl+Cを押します。サーバーの起動、停止、再起動は試合進行から独立しています。観戦画面の接続切断と試合の中断は別に表示します。試合の中断・再開は、司会が現在フェーズで空のpayloadを付けて `add error <phase> moderator` / `add resume <phase> moderator` を記録したときに反映します。
-
-#### 同じWi‑Fi上のiPhoneで観戦画面を開く
-
-MacとiPhoneを同じWi‑Fiに接続し、`--listen` にMacのWi‑FiのIPv4アドレスを指定します。Macでは「システム設定 → Wi‑Fi → 詳細 → TCP/IP」で確認できます。
-
-```sh
-python3 .agents/skills/debate/scripts/spectate.py sessions/<session-id> --port 0 --listen <MacのIPv4アドレス>
-```
-
-表示されたリンクをiPhoneのChatGPTから開き、Safariで観戦します。結果確定後は画面の「完成レポートを開く」から、概要・争点・フロー・証拠・議事録を閲覧できます。観戦URLの末尾に `report.html` を足して直接開くこともできます。リンクには起動ごとに変わる閲覧用トークンが入ります。自分の端末間で扱い、信頼できるネットワーク上で使ってください。別のネットワークから開くには、両端末間で到達できるプライベートVPNなどが必要です。閲覧中はMacと観戦サーバーを起動しておきます。
-
-進行中の観戦画面は `transcript.jsonl` の確定済み行だけを配信します。新しい記録にはID・連番・UTC時刻が付きます。個人票はすべての票が正本にそろった段階で一括公開します。旧セッションには発言時刻のないものがあり、取得できる時刻だけを表示します。音声をリアルタイム画面に反映するには、判定確定後に公開用ファイル（例 `audio-digest.wav`）をセッション直下に置いて登録します。
-
-```sh
-printf '%s' '{"filename":"audio-digest.wav"}' | python3 .agents/skills/debate/scripts/debate.py sessions/<session-id> add audio_digest_generated 11 moderator
-```
-
-完了時と音声登録時に観戦サーバーが静的な `report.html` を生成します。`$debate` も試合終了時に静的版を生成するため、観戦サーバーを使わない場合でも後から開けます。
-
 ## テスト
 
-`python3 -m unittest discover -s tests -v` で進行順、質疑上限、文字数、証拠参照、反駁と旧形式の制限、途中再開、5票の多数決、出力の生成を検証できます。統合レポートは1票・5票、判定理由の保存、欠損時の表示、HTMLへの安全な埋め込み、音声の有無を検証します。観戦のテストでは差分取得、書きかけの行の保留、判定の公開時期、公開経路、終了後の静的出力を確認します。
+`python3 -m unittest discover -s tests -v` で進行順、質疑上限、文字数、証拠参照、反駁と旧形式の制限、途中再開、5票の多数決、出力の生成を検証できます。統合レポートは1票・5票、全票が揃うまでの判定の非公開、欠損時の表示、HTMLへの安全な埋め込み、音声の有無を検証します。

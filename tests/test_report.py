@@ -8,6 +8,7 @@ import tempfile
 import unittest
 
 from test_debate import A, N, SKILL, Debate, add, complete_public, jsonline, vote
+from debate import stamp
 from report import collect, render_report
 
 
@@ -63,6 +64,25 @@ class ReportTest(unittest.TestCase):
                 self.assertIn('<html lang="en">', html)
                 self.assertIn("Content-Security-Policy", html)
                 self.assertIn("S-0004", html)
+
+    def test_ballots_are_hidden_until_all_judges_vote(self):
+        with tempfile.TemporaryDirectory() as folder:
+            session = Path(folder)
+            debate = complete_public(3)
+            add(debate, payload=dict(text="比較します。", references=["R-4", "A-1"]))
+            reason = "未公開の個別判定理由"
+            add(debate, payload=dict(vote(N), comparison=reason))
+            save(session, debate)
+            data = collect(session, "ja")
+            self.assertIsNone(data["winner"])
+            self.assertFalse(any(event["kind"] == "vote" for event in data["events"]))
+            self.assertNotIn(reason, render_report(session))
+
+            add(debate, payload=vote(A))
+            add(debate, payload=vote(N))
+            save(session, debate)
+            self.assertEqual(N, collect(session, "ja")["winner"])
+            self.assertIn(reason, render_report(session))
 
     def test_missing_and_malformed_records_use_backups_without_declaring_a_winner(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -131,6 +151,26 @@ class ReportTest(unittest.TestCase):
             save(session, finish(1))
             self.assertEqual("data:audio/wav;base64,UklGRnRlc3Q=", collect(session, "ja")["audio"])
             self.assertIn("data:audio/wav;base64,UklGRnRlc3Q=", render_report(session))
+
+    def test_cli_generates_standalone_report_with_registered_audio(self):
+        with tempfile.TemporaryDirectory() as folder:
+            session = Path(folder)
+            debate = finish(1)
+            debate.header["meta"] = stamp(1)
+            save(session, debate)
+            (session / "audio-digest.wav").write_bytes(b"RIFFtest")
+            (session / "overview-summary.json").write_text(jsonline({"ja": ["判定の総評"]}), encoding="utf-8")
+            self.assertIsNone(collect(session, "ja")["audio"])
+
+            command = [sys.executable, str(SKILL / "scripts/debate.py"), str(session),
+                       "add", "audio_digest_generated", str(debate.judging_phase), "moderator"]
+            subprocess.run(command, input=jsonline({"filename": "audio-digest.wav"}),
+                           text=True, check=True, capture_output=True)
+            subprocess.run([sys.executable, str(SKILL / "scripts/report.py"), str(session)],
+                           check=True, capture_output=True)
+            html = (session / "report.html").read_text(encoding="utf-8")
+            self.assertIn("data:audio/wav;base64,UklGRnRlc3Q=", html)
+            self.assertIn("判定の総評", html)
 
 
 if __name__ == "__main__":

@@ -604,7 +604,6 @@ function build() {
   root.innerHTML = `<header><div><p class="eyebrow">${msg("report")}</p><h1>${h(heading)}</h1></div>
       <div class="controls"><button id="language" type="button" aria-label="${msg("language")}" lang="${state.lang === "en" ? "ja" : "en"}">${state.lang === "en" ? "日本語" : "English"}</button>
       <select id="theme" aria-label="${msg("theme")}">${["auto","light","dark"].map(key=>`<option value="${key}">${msg(key)}</option>`).join("")}</select></div></header>
-    ${data.live ? '<section id="live-status" class="card"></section>' : ""}
     <nav class="tabs" role="tablist" aria-label="${msg("report")}">${buttons}</nav>
     ${data.incomplete ? `<p class="notice" role="status">${msg("warning")}</p>` : ""}
     ${panel("overview",overview())}${panel("clash",clash())}${panel("flow",flow())}${panel("evidence",evidence())}${panel("transcript",transcript())}`;
@@ -612,7 +611,6 @@ function build() {
   filterInputs();
   flowMode(state.mode);
   navigate();
-  if (data.live) root.dispatchEvent(new Event("report-built"));
 }
 root.addEventListener("click", event => {
   const tab = event.target.closest('[role="tab"]');
