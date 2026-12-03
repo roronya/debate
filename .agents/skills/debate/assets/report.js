@@ -128,6 +128,7 @@ function putEvidence(id, record={}) {
   links.evidence.set(id, {...previous, ...record});
 }
 
+const answerId = event => event.kind === "answer" ? `Q-${event.phase}-${event.payload.exchange}` : "";
 let publicEvents, plan, votes, qs, summaries;
 function indexRecords() {
   for (const index of Object.values(links)) index.clear();
@@ -136,6 +137,8 @@ function indexRecords() {
   for (const event of publicEvents) {
     const p = event.payload;
     links.speeches.set(event.id, event);
+    const qaId = answerId(event);
+    if (qaId) links.speeches.set(qaId, event);
     for (const raw of list(p.evidence)) {
       const item = obj(raw);
       putEvidence(item.id, {...item, actor:event.actor, phase:event.phase, speech:event.id});
@@ -190,7 +193,8 @@ function indexRecords() {
 function reference(id) {
   if (links.evidence.has(id)) return anchor("evidence", id);
   if (links.nodes.has(id) || links.issues.has(id)) return anchor("flow", id);
-  if (links.speeches.has(id)) return anchor("transcript", id);
+  const speech = links.speeches.get(id);
+  if (speech) return anchor("transcript", speech.id, id);
   return h(id);
 }
 
@@ -339,7 +343,11 @@ function overview() {
   const conditions = list(obj(data.header).conditions);
   const summary = list(obj(data.summary)[state.lang]).filter(str);
   const assessment = summary.length ? `<section class="card"><h2>${state.lang === "en" ? "Overall assessment" : "総評"}</h2>
-    ${summary.map(paragraph => `<p>${h(paragraph)}</p>`).join("")}</section>` : "";
+    ${summary.map(paragraph => {
+      const linkedText = paragraph.split(/(\b(?:PLAN|Q-\d+-\d+|[ERS]-\d+|[AN]-\d+(?:\.(?:inherency|significance|solvency|uniqueness|link|impact))?)\b)/).map((part, index) =>
+        index % 2 ? reference(part) : h(part)).join("");
+      return `<p>${linkedText}</p>`;
+    }).join("")}</section>` : "";
   return `${summaryCards}${assessment}${audio}<section class="card"><h2>${msg("plan")}</h2>
     ${Object.keys(plan).length ? planText() + speechLink(links.nodes.get("PLAN")?.event) : empty()}
     ${conditions.length ? `<h3>${msg("conditions")}</h3>${items(conditions,h)}` : ""}</section>
@@ -492,17 +500,14 @@ function eventView(event) {
     ? speechLink(publicEvents.find(e => e.id === "S-"+String(p.event_line).padStart(4,"0"))) +
       fields([["rule",p.rule],["passage",p.passage],["effect",p.effect]])
     : (block(p.text) || empty("noText")) + fields([["criterion",p.weighing]]);
-  const qa = list(p.qa_refs).map(id => {
-    const answer = publicEvents.find(e => e.kind === "answer" && `Q-${e.phase}-${e.payload.exchange}` === id);
-    return answer ? anchor("transcript",answer.id,id) : h(id);
-  }).join(" ");
+  const qa = list(p.qa_refs).map(reference).join(" ");
   const context = list(p.clarifications).map(raw => {
     const item = obj(raw);
     return `<div>${reference(item.evidence_id)} ${h(item.text)}</div>`;
   }).join("");
   return `<article class="card" id="${h(event.id)}" data-speech="${h(event.id)}" tabindex="-1">
     <div class="meta">${anchor("transcript",event.id)} · ${h(phaseName(event.phase))} · ${msg(event.kind)}
-      ${p.exchange ? " " + h(p.exchange) : ""}</div>
+      ${p.exchange ? " " + h(p.exchange) : ""}${answerId(event) ? ` · ${reference(answerId(event))}` : ""}</div>
     <h3>${title}</h3>${position}${context}${qa}
     ${ids.length ? `<div class="chips">${ids.map(reference).join("")}</div>` : ""}</article>`;
 }
