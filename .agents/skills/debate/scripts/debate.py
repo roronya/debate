@@ -183,7 +183,6 @@ class Debate:
         self.nodes = {}
         self.votes = {}
         self.plan = None
-        self.interrupted = False
         self.audio_digest = None
 
     def judge_tasks(self, actor):
@@ -304,8 +303,6 @@ class Debate:
             else:
                 self.speech(kind, actor, data, expected["limit"])
                 self.advance()
-        if kind not in ("error", "audio_digest_generated"):
-            self.interrupted = False
         self.events.append(event)
         if event_id:
             self.event_ids.add(event_id)
@@ -354,7 +351,6 @@ class Debate:
                 require(expected["kind"] == "vote" and actor in expected["actors"], "現在の審判手番が必要です")
             else:
                 require(actor == "moderator", "進行状況は司会が記録します")
-                self.interrupted = kind == "error"
 
     def qa(self, kind, data, expected):
         required = ("text", "exchange", "targets") if kind == "question" else ("text", "exchange")

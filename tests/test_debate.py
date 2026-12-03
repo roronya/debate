@@ -419,6 +419,10 @@ class ProtocolTest(unittest.TestCase):
             self.assertTrue(log.read_bytes().startswith(initial))
             debate, _ = load(log)
             self.assertEqual(debate.awaiting()["kind"], "strategy")
+            metadata = [record["meta"] for record in [debate.header, *debate.events]]
+            self.assertEqual([entry["sequence"] for entry in metadata], [1, 2, 3, 4])
+            self.assertEqual(len({entry["id"] for entry in metadata}), len(metadata))
+            self.assertTrue(all(entry["timestamp"].endswith("+00:00") for entry in metadata))
 
     def test_replay_drops_votes_and_resume_keeps_exact_question(self):
         with tempfile.TemporaryDirectory() as temporary:
