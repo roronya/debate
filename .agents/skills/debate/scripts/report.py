@@ -5,10 +5,10 @@ import json
 from pathlib import Path
 import sys
 
-from debate import Debate, DIGEST_TYPES, PHASES, atomic_write
+from debate import Debate, DIGEST_TYPES, KO_SHIEN_PHASES, PHASES, atomic_write
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
-PUBLIC = {"opening", "question", "answer", "stop", "attack", "defense", "summary", "vote"}
+PUBLIC = {"opening", "question", "answer", "stop", "attack", "defense", "summary", "rebuttal", "ruling", "vote"}
 
 
 
@@ -97,7 +97,7 @@ def collect(session, language):
         audio = digest(session)  # Keep the original audio convention for archived reports.
     return {
         "language": language, "header": header, "events": events, "winner": winner,
-        "phaseLabels": [item[2] for item in PHASES], "incomplete": incomplete,
+        "phaseLabels": [item[2] for item in (KO_SHIEN_PHASES if header.get("version") == 2 else PHASES)], "incomplete": incomplete,
         "malformed": malformed, "backupEvidence": fallback_evidence,
         "audio": audio,
     }

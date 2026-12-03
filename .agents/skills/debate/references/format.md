@@ -15,6 +15,8 @@
 
 `source.type` は `web`、`paper`、`internal`（社内情報）のいずれか。`internal` でも `uri` は必須で、社内Wiki・チケット・チャット等の永続リンク（https/http）を記入する。`author`・`publisher` には部署名や文書の管理者を記す。
 
+立論と反駁は `qa_refs: ["Q-2-1"]` を任意で追加できる。回答IDは `Q-{質疑フェーズ}-{往復番号}`。援用した内容は本文に記す。
+
 ## 質疑 `question`、`answer`、`stop`
 
 - 質問 `{"text":"…","exchange":1,"targets":["A-1.solvency","E-1"]}`。対象は回答側の立論の証明点・提出証拠、または質問先が肯定なら `PLAN`。
@@ -36,6 +38,14 @@
 ## 総括 `summary`
 
 `{"text":"…","references":["A-1.solvency","R-2","N-1"]}`。参照は既出の論点・証明点・反駁・証拠・プランのみ。
+
+## 第1・第2反駁 `rebuttal`（version 2）
+
+`{"text":"…","rebuttals":[],"evidence":[],"qa_refs":[],"weighing":"比較基準とその理由"}`。末尾2項目は任意。反駁要素は上記の項目形式を使い、相手の証明点、プラン、または既出反駁（`R-*`）を対象にできる。比較のみの発言では反駁配列を空にできる。新しい反論・証拠を出せる範囲は進行ルールに従う。
+
+## 公開後の裁定 `ruling`（version 2）
+
+司会が投票前の現在フェーズで追加する。`{"event_line":12,"rule":"出典の不適切な引用","passage":"公開本文から該当箇所を抜粋","effect":"該当箇所を証拠として評価しない"}`。対象行番号は `public` の `event_line`。議事録の発言を保存したまま、その評価上の扱いを追記する。
 
 ## 投票 `vote`
 
@@ -72,3 +82,20 @@
 ```
 
 否定側の攻撃に `target_id: "PLAN"` がある場合、投票に `plan_evaluation` を含め、該当する攻撃IDをすべてキーにする。各値は `{"status":"partial","reason":"反駁と防御を比較した理由","effect":"関連論点や最終判定への影響"}`。立証状況はプランに対する反駁自体について `established`、`partial`、`failed` を使う。直接の反駁がない試合ではこのフィールドを省略する。
+
+version 2 の票には `weighing_basis: {"source":"judge","criterion":"…","reason":"…","effect":"…"}` を必須とする。提示者は `affirmative`、`negative`、`both`、`judge`。提示された基準の立証、採用理由、勝敗への影響を記述する。
+
+
+正本ヘッダーに `judge_review: "assigned"` がある場合、票に以下の `review` を必須とする。
+
+```json
+{
+  "tasks": ["因果と証拠の適用範囲"],
+  "focus_ids": ["A-1.solvency"],
+  "focus": "担当課題と関連する論点の評価",
+  "opposing_argument": "投票先と反対の陣営の最も強い論拠とその評価",
+  "flip_condition": "既出の争点に即した、判定が変わり得る条件"
+}
+```
+
+`tasks` は `next` の `judge_tasks` で当該ジャッジに割り当てられた配列を順序どおり記録する。`focus_ids` は公開済みの論点・反駁・証拠ID（プランを含む）を1件以上指定する。

@@ -77,8 +77,8 @@ def vote(winner=N, status="unverified"):
                 assessments=assessments)
 
 
-def new_debate(judges=1):
-    return Debate(dict(kind="start", version=1, config=dict(deepcopy(CONFIG), judges=judges),
+def new_debate(judges=1, version=1):
+    return Debate(dict(kind="start", version=version, config=dict(deepcopy(CONFIG), judges=judges),
                        topic=TOPIC, created_at="2026-01-01T10:00:00+00:00",
                        conditions=["利用者の同意が条件"], common_urls=[]))
 
@@ -131,6 +131,82 @@ def complete_public(judges=1):
 
 
 class ProtocolTest(unittest.TestCase):
+    def test_new_format_rebuttal_qa_ruling_and_weighing(self):
+        debate = new_debate(version=2)
+        prepare(debate)
+        add(debate, payload=opening(A))
+        opening_line = len(debate.events) + 1
+        strategy(debate)
+        add(debate, payload=dict(text="対象は？", exchange=1, targets=["PLAN"]))
+        add(debate, payload=dict(text="希望者です。", exchange=1))
+        add(debate, kind="stop")
+        strategy(debate)
+        self.assertEqual(debate.awaiting()["kind"], "opening")
+        with self.assertRaisesRegex(ValueError, "回答参照"):
+            add(debate, payload=dict(opening(N), qa_refs=["Q-2-2"]))
+        add(debate, payload=dict(opening(N), qa_refs=["Q-2-1"]))
+        strategy(debate)
+        add(debate, kind="stop")
+        for phase, side, arguments in (
+            (5, N, [rebuttal("R-2", "A-1.solvency")]),
+            (6, A, [rebuttal("R-1", "R-2")]),
+            (7, N, [rebuttal("R-4", "R-1")]),
+            (8, A, [rebuttal("R-3", "R-4")]),
+        ):
+            strategy(debate)
+            self.assertEqual(debate.awaiting()["phase"], phase)
+            self.assertEqual(debate.awaiting()["actors"], [side])
+            if phase == 7:
+                with self.assertRaisesRegex(ValueError, "遅すぎる"):
+                    add(debate, payload=dict(text="新規反論", evidence=[],
+                                             rebuttals=[rebuttal("R-6", "A-1.significance")]))
+            add(debate, payload=dict(text="応答します。", rebuttals=arguments, evidence=[]))
+        add(debate, kind="ruling", actor="moderator",
+            payload=dict(event_line=opening_line, passage=opening(A)["text"], rule="引用",
+                         effect="証拠としての評価を下げる"))
+        self.assertEqual(debate.awaiting()["phase"], 9)
+        with self.assertRaises(ValueError):
+            add(debate, payload=vote(N))
+        add(debate, payload=dict(vote(N), weighing_basis=dict(source="judge", criterion="効果",
+                                                              reason="示された効果を比較",
+                                                              effect="否定側に投票")))
+        self.assertEqual(debate.winner(), N)
+        outputs = render(debate, debate.phases, A, N)
+        self.assertIn("Q-2-1", outputs["transcript.md"])
+        self.assertIn("裁定", outputs["flow-sheet.html"])
+        self.assertIn("比較基準", outputs["result.md"])
+
+    def test_rejudge_assigns_independent_tasks_and_requires_review(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            original = Path(temporary) / "original"
+            original.mkdir()
+            debate = complete_public()
+            add(debate, payload=dict(text="比較します。", references=["A-1"]))
+            add(debate, payload=vote(N))
+            (original / "transcript.jsonl").write_text(
+                "".join(map(jsonline, [debate.header, *debate.events])), encoding="utf-8"
+            )
+            target = Path(temporary) / "rejudged"
+            cmd = [sys.executable, str(SKILL / "scripts/debate.py"), str(target)]
+            result = subprocess.run([*cmd, "rejudge", str(original), "--judges", "13"],
+                                    check=True, capture_output=True, text=True)
+            tasks = json.loads(result.stdout)["judge_tasks"]
+            self.assertEqual(len({tuple(value) for value in tasks.values()}), 13)
+            panel, _ = load(target / "transcript.jsonl")
+            with self.assertRaises(ValueError):
+                add(panel, payload=vote(N))
+            review = dict(tasks=tasks["J2"], focus_ids=["A-1.solvency"], focus="因果を再確認",
+                          opposing_argument="手続きなしに便益が届く",
+                          flip_condition="便益の規模が裏付けられれば変わり得る")
+            with self.assertRaisesRegex(ValueError, "割り当て"):
+                add(panel, payload=dict(vote(N), review=review))
+            for judge, task in tasks.items():
+                add(panel, actor=judge, payload=dict(vote(N), review=dict(review, tasks=task)))
+            self.assertEqual(panel.winner(), N)
+            outputs = render(panel, panel.phases, A, N)
+            self.assertIn("反対側の最も強い論拠", outputs["result.md"])
+            self.assertIn("判定が変わり得る条件", outputs["result.md"])
+
     def test_exact_protocol_and_preparation(self):
         debate = complete_public()
         add(debate, payload=dict(text="比較します。", references=["A-1", "R-4"]))
@@ -162,7 +238,7 @@ class ProtocolTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "1500"):
             add(debate, payload=too_long)
         invalid = opening(A)
-        invalid["issues"] += [invalid["issues"][0]] * 2
+        invalid["issues"] *= debate.config["max_issues"] + 1
         with self.assertRaisesRegex(ValueError, "論点数"):
             add(debate, payload=invalid)
         debate = complete_public()

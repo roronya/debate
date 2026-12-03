@@ -10,7 +10,7 @@ from pathlib import Path
 import threading
 from urllib.parse import parse_qs, urlsplit
 
-from debate import Debate, DIGEST_TYPES, PHASES, atomic_write
+from debate import Debate, DIGEST_TYPES, atomic_write
 from report import audio_data, invalid_constant, render_html, render_report, speech_record
 
 SPEECH_TYPES = {
@@ -56,8 +56,8 @@ def project(raw):
         kind, actor = record["kind"], record["actor"]
         if was_interrupted and not debate.interrupted:
             emit("DEBATE_RESUMED", record, source)
-        if kind in SPEECH_TYPES:
-            emit(SPEECH_TYPES[kind], record, source, actor=actor, speech=speech_record(record, source))
+        if kind in SPEECH_TYPES or kind in ("rebuttal", "ruling"):
+            emit(SPEECH_TYPES.get(kind, "PUBLIC_SPEECH"), record, source, actor=actor, speech=speech_record(record, source))
             for evidence in record["payload"].get("evidence", []):
                 emit("EVIDENCE_SUBMITTED", record, source, actor=actor, evidenceId=evidence["id"])
         elif kind == "vote":
@@ -76,22 +76,22 @@ def project(raw):
             emit("AUDIO_DIGEST_GENERATED", record, source)
 
         if before["phase"] != after["phase"]:
-            if 1 <= before["phase"] <= 10:
+            if 1 <= before["phase"] < debate.judging_phase:
                 emit("PHASE_COMPLETED", record, source, phase=before["phase"])
-            if 1 <= after["phase"] <= 10:
+            if 1 <= after["phase"] < debate.judging_phase:
                 emit("PHASE_STARTED", record, source, phase=after["phase"])
-            if after["phase"] == 11:
-                emit("JUDGING_STARTED", record, source, phase=11)
+            if after["phase"] == debate.judging_phase:
+                emit("JUDGING_STARTED", record, source, phase=debate.judging_phase)
         if before["kind"] != "complete" and after["kind"] == "complete":
             for vote, number in ballots:
                 emit("JUDGMENT_ISSUED", vote, number, actor=vote["actor"], speech=speech_record(vote, number))
-            emit("DEBATE_COMPLETED", record, source, phase=11)
+            emit("DEBATE_COMPLETED", record, source, phase=debate.judging_phase)
             completed_at = record.get("meta", {}).get("timestamp")
 
     phase = debate.awaiting()["phase"]
     winner = debate.winner()
-    status = "complete" if winner else "interrupted" if debate.interrupted else "judging" if phase == 11 else "live"
-    live_state = dict(status=status, phase=phase, completedPhases=max(0, min(10, phase - 1)),
+    status = "complete" if winner else "interrupted" if debate.interrupted else "judging" if phase == debate.judging_phase else "live"
+    live_state = dict(status=status, phase=phase, completedPhases=max(0, min(len(debate.phases), phase - 1)),
                       judged=len(ballots), judgeCount=header["config"]["judges"],
                       startedJudges=max(len(judges_started), len(ballots)),
                       startedAt=header["created_at"], completedAt=completed_at,
@@ -99,7 +99,7 @@ def project(raw):
     # Client-facing data is constructed from a narrow list, never from fallback files.
     public_header = {field: header[field] for field in ("topic", "conditions", "common_urls", "created_at")}
     return dict(stream=stream, updates=updates, state=live_state, winner=winner, header=public_header,
-                audio_name=debate.audio_digest)
+                phase_labels=[item[2] for item in debate.phases], audio_name=debate.audio_digest)
 
 
 class Feed:
@@ -133,7 +133,7 @@ class Feed:
 
     def page(self, snapshot):
         payload = dict(language=self.language, header=snapshot["header"], events=[],
-                       phaseLabels=[item[2] for item in PHASES], winner=None, audio=None,
+                       phaseLabels=snapshot["phase_labels"], winner=None, audio=None,
                        live={"interval": self.interval, "stream": snapshot["stream"], "state": snapshot["state"]})
         return render_html(payload, self.language, live=True)
 

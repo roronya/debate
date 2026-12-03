@@ -3,10 +3,17 @@
 const data = JSON.parse(document.getElementById("report-data").textContent);
 const root = document.getElementById("report");
 const tabs = ["overview", "clash", "flow", "evidence", "transcript"];
-const phases = ["Affirmative case", "Negative questions", "Negative attack", "Negative case",
+const phases = data.phaseLabels.length === 8 ? ["Affirmative case", "Negative questions", "Negative case", "Affirmative questions",
+  "Negative first rebuttal", "Affirmative first rebuttal", "Negative second rebuttal", "Affirmative second rebuttal"] : ["Affirmative case", "Negative questions", "Negative attack", "Negative case",
   "Affirmative questions", "Affirmative attack", "Affirmative defense", "Negative defense",
   "Affirmative summary", "Negative summary"];
 const labels = {
+  judgeTasks:["検討課題","Review assignments"], judgeFocus:["重点論点","Focus arguments"],
+  opposingArgument:["反対側の最も強い論拠","Strongest argument for the other side"],
+  flipCondition:["判定が変わり得る条件","What could change the verdict"],
+  rebuttal:["反駁","Rebuttal"], ruling:["裁定","Ruling"], criterion:["比較基準","Weighing criterion"],
+  passage:["該当箇所","Passage"], rule:["適用規則","Rule"],
+  both:["両側","Both sides"], basisSource:["提示者","Presented by"],
   overview:["概要","Overview"], clash:["争点","Clash"], flow:["フロー","Flow"], evidence:["証拠","Evidence"],
   transcript:["議事録","Transcript"], report:["ディベートレポート","Debate report"], topicMissing:["論題の記録なし","Motion unavailable"],
   theme:["配色","Theme"], auto:["自動","Automatic"], light:["ライト","Light"], dark:["ダーク","Dark"],
@@ -272,7 +279,7 @@ function planFindings(prefix) {
 }
 function wholeJudge(id, vote) {
   const p = vote.record;
-  const reason = block(p.comparison) || empty();
+  const reason = (block(p.comparison) || empty()) + basisView(p.weighing_basis) + reviewView(p.review);
   const extra = `<p class="meta">${msg("decisive")} · ${list(p.decisive_ids).map(reference).join(" ") || msg("none")}</p>
     <p class="meta">${msg("uncertainty")}</p>${items(list(p.uncertainties), h) || empty()}`;
   return `<article id="judge-${h(id)}" tabindex="-1">${details(`judge-${id}`,
@@ -345,7 +352,7 @@ function clash() {
     if (isPlan) records.unshift(links.nodes.get("PLAN"));
     const column = side => `<div><h3>${sidePill(side)}</h3>
       ${records.filter(n => n.side === side).map(n => argument(n,false,true)).join("") || empty("noPosition")}</div>`;
-    const singlePlan = isPlan && !records.some(node => node.kind === "attack" && node.side === "negative");
+    const singlePlan = isPlan && !records.some(node => ["attack","rebuttal"].includes(node.kind) && node.side === "negative");
     const sides = singlePlan ? planText() + speechLink(issue.origin)
       : `<div class="split">${column("affirmative")}${column("negative")}</div>`;
     const findings = isPlan ? planFindings("clash") : issueFindings(issue,"clash");
@@ -377,14 +384,14 @@ function flowCard(issue, initiallyOpen) {
   const orphanDefense = defense.filter(node => !attacks.some(a => a.id === node.target_id));
   const findings = issue.id === "PLAN" ? planFindings("flow") : issueFindings(issue,"flow");
   const body = `<div class="timeline">${step("opening",opening)}${step("qa",dialogue.map(exchangeView).join(""))}
-    ${step("attack",countermoves)}${!attacks.length || orphanDefense.length ? step("defense",orphanDefense.map(n => argument(n,true)).join("")) : ""}
+    ${data.phaseLabels.length === 8 ? step("rebuttal",records.filter(n => n.kind === "rebuttal").map(n => argument(n,true)).join("")) : step("attack",countermoves)}${data.phaseLabels.length !== 8 && (!attacks.length || orphanDefense.length) ? step("defense",orphanDefense.map(n => argument(n,true)).join("")) : ""}
     ${step("summary",close.map(e => details(`flow-${issue.id}-${e.id}`, sidePill(e.actor), block(e.payload.text) + speechLink(e))).join(""))}
     ${findings ? step(issue.id === "PLAN" ? "planEvaluation" : "judgments",findings) : ""}</div>`;
   return `<article id="${h(issue.id)}" tabindex="-1">${details("flow-"+issue.id,
     `${sidePill(issue.side)} ${h(issueLabel(issue))}`, body, initiallyOpen)}</article>`;
 }
 function matrix() {
-  const cols = Array.from({length:10}, (_,i) => i+1);
+  const cols = Array.from({length:data.phaseLabels.length}, (_,i) => i+1);
   const head = cols.map(p => `<th scope="col">${p} · ${h(phaseName(p))}</th>`).join("");
   const rows = [...links.issues.values()].map(issue => {
     const staged = new Map();
@@ -441,15 +448,34 @@ function evidenceCard(id, item) {
 }
 function evidence() { return [...links.evidence].map(([id,item]) => evidenceCard(id,item)).join("") || empty(); }
 
+function basisView(basis) {
+  return basis ? fields([["basisSource", t(basis.source)], ["criterion", basis.criterion],
+    ["reason", basis.reason], ["effect", basis.effect]]) : "";
+}
+
+function reviewView(review) {
+  if (!review) return "";
+  return fields([["judgeTasks", list(review.tasks).join(" · ")], ["judgeFocus", review.focus],
+    ["opposingArgument", review.opposing_argument], ["flipCondition", review.flip_condition]]) +
+    `<p class="meta">${list(review.focus_ids).map(reference).join(" ")}</p>`;
+}
+
 function eventView(event) {
   const p = event.payload;
   const nodes = [...links.nodes.values()].filter(node => node.event.id === event.id);
   const ids = [...new Set([...relatedIds(p), ...mentionedIds(p), ...nodes.flatMap(node => [node.id,...groundIds(node),node.target_evidence_id]).filter(str),
     ...list(p.evidence).map(e => obj(e).id).filter(str), ...list(p.decisive_ids).filter(str), ...Object.keys(obj(p.assessments))])];
-  const title = event.kind === "vote" ? `${msg("judge")} ${h(event.actor)}` : sidePill(event.actor);
-  const position = event.kind === "vote" ? block(p.comparison) +
+  const title = event.kind === "vote" ? `${msg("judge")} ${h(event.actor)}` : event.kind === "ruling" ? msg("ruling") : sidePill(event.actor);
+  const position = event.kind === "vote" ? block(p.comparison) + basisView(p.weighing_basis) + reviewView(p.review) +
     `<p>${msg("votes")} · ${sidePill(p.winner)}</p><p class="meta">${msg("uncertainty")}</p>${items(list(p.uncertainties),h) || empty()}`
-    : event.kind === "stop" ? "" : block(p.text) || empty("noText");
+    : event.kind === "stop" ? "" : event.kind === "ruling"
+    ? speechLink(publicEvents.find(e => e.id === "S-"+String(p.event_line).padStart(4,"0"))) +
+      fields([["rule",p.rule],["passage",p.passage],["effect",p.effect]])
+    : (block(p.text) || empty("noText")) + fields([["criterion",p.weighing]]);
+  const qa = list(p.qa_refs).map(id => {
+    const answer = publicEvents.find(e => e.kind === "answer" && `Q-${e.phase}-${e.payload.exchange}` === id);
+    return answer ? anchor("transcript",answer.id,id) : h(id);
+  }).join(" ");
   const context = list(p.clarifications).map(raw => {
     const item = obj(raw);
     return `<div>${reference(item.evidence_id)} ${h(item.text)}</div>`;
@@ -457,7 +483,7 @@ function eventView(event) {
   return `<article class="card" id="${h(event.id)}" data-speech="${h(event.id)}" tabindex="-1">
     <div class="meta">${anchor("transcript",event.id)} · ${h(phaseName(event.phase))} · ${msg(event.kind)}
       ${p.exchange ? " " + h(p.exchange) : ""}</div>
-    <h3>${title}</h3>${position}${context}
+    <h3>${title}</h3>${position}${context}${qa}
     ${ids.length ? `<div class="chips">${ids.map(reference).join("")}</div>` : ""}</article>`;
 }
 function transcript() {

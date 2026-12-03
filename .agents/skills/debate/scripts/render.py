@@ -32,9 +32,13 @@ def transcript(debate, phases):
     if debate.plan:
         lines += ["", "## 確定プラン", "", debate.plan["definition"], "", debate.plan["implementation"]]
     phase = None
-    for event in debate.events:
+    for line, event in enumerate(debate.events, 2):
         kind, current, actor, payload = (event[key] for key in ("kind", "phase", "actor", "payload"))
-        if kind not in {"opening", "question", "answer", "stop", "attack", "defense", "summary", "restart"}:
+        if kind not in {"opening", "question", "answer", "stop", "attack", "defense", "summary", "rebuttal", "ruling", "restart"}:
+            continue
+        if kind == "ruling":
+            lines += ["", f"> 裁定（正本 {payload['event_line']} 行） {payload['rule']}　"
+                      f"「{payload['passage']}」　{payload['effect']}"]
             continue
         if kind == "restart":
             lines += ["", f"> 再生成記録　フェーズ {current} / {SIDES.get(actor, actor)} / {payload['reason']}"]
@@ -44,10 +48,18 @@ def transcript(debate, phases):
             lines += ["", f"## {phase}. {phases[phase - 1][2]}"]
         if kind in ("question", "answer"):
             lines += ["", f"**{SIDES[actor]}・{name(kind)} {payload['exchange']}**"]
+        if kind == "answer" and debate.modern:
+            lines.append(f"回答ID Q-{current}-{payload['exchange']}")
+        if debate.modern and kind != "stop":
+            lines.append(f"正本 {line} 行")
+        if payload.get("qa_refs"):
+            lines.append("援用した回答 " + ", ".join(payload["qa_refs"]))
         if kind == "stop":
             lines += ["", "質疑終了"]
         else:
             lines += ["", payload["text"]]
+        if payload.get("weighing"):
+            lines += ["", "比較基準　" + payload["weighing"]]
         for issue in payload.get("issues", []):
             lines += ["", f"- {issue['id']}　{issue['label']}"]
             for key, point in issue["points"].items():
@@ -102,6 +114,15 @@ def result_view(debate, affirmative, negative):
                   f"決定的な論点　{'、'.join(vote['decisive_ids'])}", "",
                   "残る不確実性", ""]
         lines += [f"- {text}" for text in vote["uncertainties"]] or ["- 記載なし"]
+        if basis := vote.get("weighing_basis"):
+            lines += ["", "### 比較基準", "", f"- 提示者　{SIDES.get(basis['source'], {'both': '両側', 'judge': 'ジャッジ'}.get(basis['source']))}",
+                      f"- 基準　{basis['criterion']}", f"- 採用理由　{basis['reason']}", f"- 勝敗への影響　{basis['effect']}"]
+        if review := vote.get("review"):
+            lines += ["", "### ジャッジの重点検討", "",
+                      f"- 検討課題　{'、'.join(review['tasks'])}",
+                      f"- 重点論点（{'、'.join(review['focus_ids'])}）　{review['focus']}",
+                      f"- 反対側の最も強い論拠　{review['opposing_argument']}",
+                      f"- 判定が変わり得る条件　{review['flip_condition']}"]
         for key, issue in vote["issues"].items():
             lines += ["", f"### {key}　{debate.issues[key]['label']}・{name(issue['status'])}", ""]
             for field in ("reason", "evidence", "clash", "magnitude", "likelihood", "timeframe", "weighing"):
@@ -171,7 +192,34 @@ details{border-bottom:1px solid #d5dad4;background:white;padding:0 .6rem .45rem}
 """
 
 
+def rebuttal_matrix(debate, phases, events):
+    parts = ['<h2>論点別フロー</h2><div class="scroll"><table><thead><tr><th>論点</th>']
+    parts.extend(f"<th>{label}</th>" for _, _, label, _ in phases)
+    parts.append("</tr></thead><tbody>")
+    for issue_id, issue in {"PLAN": {"label": "定義とプラン"}, **debate.issues}.items():
+        nodes = {key: node for key, node in debate.nodes.items() if node["issue"] == issue_id}
+        parts.append(f'<tr><th id="issue-{issue_id}">{escape(issue["label"])}</th>')
+        for phase in range(1, len(phases) + 1):
+            content = [node_view(key, node) if key != "PLAN" else anchor("PLAN", "確定プラン")
+                       for key, node in nodes.items() if node["phase"] == phase]
+            for event in events:
+                payload = event["payload"]
+                if event["phase"] == phase and event["kind"] == "question" and (
+                    set(payload["targets"]) & (nodes.keys() | {
+                        evidence for node in nodes.values() for evidence in node["evidence_ids"]
+                    })
+                ):
+                    reply = next((e["payload"]["text"] for e in events if e["phase"] == phase
+                                  and e["kind"] == "answer" and e["payload"]["exchange"] == payload["exchange"]), "未回答")
+                    content.append(f'<p>{escape(payload["text"])}</p><p>{escape(reply)}</p>')
+            parts.append("<td>" + "".join(content) + "</td>")
+        parts.append("</tr>")
+    return "".join(parts) + "</tbody></table></div>"
+
+
 def matrix(debate, phases, events):
+    if debate.modern:
+        return rebuttal_matrix(debate, phases, events)
     columns = {"affirmative": (1, 2, 3, 7), "negative": (4, 5, 6, 8)}
     replies = {(e["phase"], e["payload"]["exchange"]): e["payload"]["text"]
                for e in events if e["kind"] == "answer"}
@@ -263,7 +311,7 @@ def flow_sheet(debate, phases):
     for number, (_, _, label, _) in enumerate(phases, 1):
         parts.append(f"<details><summary>{number}. {label}</summary>")
         for event in events:
-            if event["phase"] != number:
+            if event["phase"] != number or event["kind"] == "ruling":
                 continue
             data = event["payload"]
             prefix = f'{name(event["kind"])} {data["exchange"]}　' if "exchange" in data else ""
@@ -273,6 +321,12 @@ def flow_sheet(debate, phases):
             for item in data.get("clarifications", []):
                 parts.append(f'<p>{anchor(item["evidence_id"])}　{escape(item["text"])}</p>')
         parts.append("</details>")
+    rulings = [e["payload"] for e in events if e["kind"] == "ruling"]
+    if rulings:
+        parts.append("<h2>裁定</h2>")
+        for ruling in rulings:
+            parts.append(f'<p>正本 {ruling["event_line"]} 行 · {escape(ruling["rule"])} '
+                         f'「{escape(ruling["passage"])}」 · {escape(ruling["effect"])}</p>')
     parts.append('<h2 id="evidence">証拠台帳</h2>')
     for key, item in debate.evidence.items():
         source = item["source"]

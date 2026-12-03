@@ -2,6 +2,7 @@
 import argparse
 from datetime import date, datetime, timezone
 import fcntl
+from itertools import permutations
 import json
 import os
 from pathlib import Path
@@ -36,12 +37,34 @@ PHASES = (
 )
 # Original strategy periods, indexed by the next public phase.
 STRATEGY = {2: 1, 3: 1, 5: 1, 6: 1, 7: 2, 9: 2}
+KO_SHIEN_PHASES = (
+    (A, "opening", "肯定側立論", 6),
+    (N, "qa", "否定側質疑", 3),
+    (N, "opening", "否定側立論", 6),
+    (A, "qa", "肯定側質疑", 3),
+    (N, "rebuttal", "否定側第1反駁", 4),
+    (A, "rebuttal", "肯定側第1反駁", 4),
+    (N, "rebuttal", "否定側第2反駁", 4),
+    (A, "rebuttal", "肯定側第2反駁", 4),
+)
+KO_SHIEN_STRATEGY = {2: 1, 3: 1, 4: 1, 5: 1, 6: 2, 7: 2, 8: 2}
 POINTS = {A: ("inherency", "significance", "solvency"),
           N: ("uniqueness", "link", "impact")}
 AXES = ("authenticity", "authority", "methodology", "recency", "independence",
         "relevance", "fidelity", "sufficiency", "corroboration")
 ATTACKS = ("logical_refutation", "counter_evidence", "source_credibility",
            "methodological_flaw", "misrepresentation", "insufficient_evidence", "turnaround")
+
+
+JUDGE_TASKS = (
+    "因果と証拠の適用範囲",
+    "現状との比較と実施条件",
+    "影響の大きさ・分布・時間軸",
+    "反駁と再反論による立証の変化",
+    "不確実性が比較衡量に及ぼす影響",
+)
+JUDGE_ASSIGNMENTS = tuple(task for size in range(1, len(JUDGE_TASKS) + 1)
+                          for task in permutations(JUDGE_TASKS, size))
 
 
 def require(ok, message):
@@ -115,7 +138,7 @@ def settings(config):
     fields(config, ("judges", "max_issues", "max_exchanges", "verification_mode", "limits", "research"))
     judges = config["judges"]
     require(type(judges) is int and judges > 0 and judges % 2, "ジャッジ数は正の奇数です")
-    number(config["max_issues"], 1, 2, "メリット・デメリット件数")
+    number(config["max_issues"], 1, 3, "メリット・デメリット件数")
     number(config["max_exchanges"], 1, 5, "質疑往復数")
     choice(config["verification_mode"], ("evidence_critical", "strict"), "証拠検証モード")
     fields(config["limits"], ("opening", "question", "answer", "attack", "defense", "summary"))
@@ -128,9 +151,12 @@ def settings(config):
 
 class Debate:
     def __init__(self, header):
-        fields(header, ("kind", "version", "topic", "conditions", "common_urls", "config", "created_at"), ("meta",))
+        fields(header, ("kind", "version", "topic", "conditions", "common_urls", "config", "created_at"),
+               ("meta", "judge_review"))
+        if "judge_review" in header:
+            choice(header["judge_review"], ("assigned",), "ジャッジの検討課題の方式")
         validate_meta(header, 1)
-        require(header["kind"] == "start" and header["version"] == 1, "正本の形式が異なります")
+        require(header["kind"] == "start" and header["version"] in (1, 2), "正本の形式が異なります")
         string(header["topic"], "論題")
         for condition in array(header["conditions"]):
             string(condition, "条件")
@@ -138,6 +164,10 @@ class Debate:
             url(uri)
         settings(header["config"])
         self.header = header
+        self.modern = header["version"] == 2
+        self.phases = KO_SHIEN_PHASES if self.modern else PHASES
+        self.prep_times = KO_SHIEN_STRATEGY if self.modern else STRATEGY
+        self.judging_phase = len(self.phases) + 1
         self.config = header["config"]
         self.phase = 1
         self.exchange = 1
@@ -154,20 +184,26 @@ class Debate:
         self.interrupted = False
         self.audio_digest = None
 
+    def judge_tasks(self, actor):
+        return list(JUDGE_ASSIGNMENTS[(int(actor[1:]) - 1) % len(JUDGE_ASSIGNMENTS)])
+
     def awaiting(self):
         if len(self.prepared) < 2:
             return dict(kind="prepare", phase=0, actors=[s for s in SIDES if s not in self.prepared])
-        if self.phase > 10:
+        if self.phase == self.judging_phase:
             judges = [f"J{i}" for i in range(1, self.config["judges"] + 1)]
             remaining = [j for j in judges if j not in self.votes]
-            return dict(kind="vote" if remaining else "complete", phase=11, actors=remaining)
-        if self.phase in STRATEGY and len(self.strategy) < 2:
+            turn = dict(kind="vote" if remaining else "complete", phase=self.judging_phase, actors=remaining)
+            if remaining and self.header.get("judge_review") == "assigned":
+                turn["judge_tasks"] = {judge: self.judge_tasks(judge) for judge in remaining}
+            return turn
+        if self.phase in self.prep_times and len(self.strategy) < 2:
             return dict(kind="strategy", phase=self.phase, actors=[s for s in SIDES if s not in self.strategy],
-                        source_minutes=STRATEGY[self.phase])
-        side, kind, label, minutes = PHASES[self.phase - 1]
+                        source_minutes=self.prep_times[self.phase])
+        side, kind, label, minutes = self.phases[self.phase - 1]
         if kind != "qa":
             return dict(kind=kind, phase=self.phase, actors=[side], label=label, source_minutes=minutes,
-                        limit=self.config["limits"][kind])
+                        limit=self.config["limits"]["attack" if kind == "rebuttal" else kind])
         move = "answer" if self.pending else "question"
         actor = next(s for s in SIDES if s != side) if self.pending else side
         return dict(kind=move, phase=self.phase, actors=[actor], exchange=self.exchange,
@@ -188,7 +224,19 @@ class Debate:
         expected = self.awaiting()
         kind, phase, actor, data = (event[k] for k in ("kind", "phase", "actor", "payload"))
         require(type(phase) is int and phase == expected["phase"], "フェーズが現在位置と一致しません")
-        if kind in OBSERVATIONS:
+        if kind == "ruling":
+            fields(data, ("event_line", "rule", "passage", "effect"))
+            require(self.modern and actor == "moderator" and not self.votes
+                    and not any(e["kind"] == "judge_started" for e in self.events),
+                    "裁定は投票前に司会が記録します")
+            number(data["event_line"], 2, len(self.events) + 1, "対象の正本行番号")
+            target = self.events[data["event_line"] - 2]
+            require(target["kind"] in ("opening", "question", "answer", "rebuttal"),
+                    "裁定対象は公開発言です")
+            for key in ("rule", "passage", "effect"):
+                string(data[key], key)
+            require(data["passage"] in target["payload"]["text"], "対象箇所は公開発言から引用してください")
+        elif kind in OBSERVATIONS:
             self.observe(kind, phase, actor, data, expected)
         elif kind == "restart":
             require(expected["kind"] != "complete", "完了後は再生成できません")
@@ -233,7 +281,7 @@ class Debate:
             fields(data, ())
             require(expected["kind"] != "complete", "完了後はこのイベントを記録できません")
             if kind.startswith("research_"):
-                require(phase in (0, 3, 6) and actor in expected["actors"], "調査段階または担当者が不正です")
+                require((phase == 0 or (phase in (5, 6) if self.modern else phase in (3, 6))) and actor in expected["actors"], "調査段階または担当者が不正です")
             elif kind == "judge_started":
                 require(expected["kind"] == "vote" and actor in expected["actors"], "現在の審判手番が必要です")
             else:
@@ -301,8 +349,17 @@ class Debate:
             "attack": ("rebuttals", "evidence"),
             "defense": ("rebuttals", "clarifications"),
             "summary": ("references",),
+            "rebuttal": ("rebuttals", "evidence"),
         }[kind]
-        fields(data, ("text", *extra))
+        fields(data, ("text", *extra),
+               ("qa_refs", "weighing") if self.modern and kind == "rebuttal" else
+               ("qa_refs",) if self.modern else ())
+        if "qa_refs" in data:
+            available = {f'Q-{e["phase"]}-{e["payload"]["exchange"]}'
+                         for e in self.events if e["kind"] == "answer"}
+            refs(data["qa_refs"], available, "回答参照ID")
+        if "weighing" in data:
+            string(data["weighing"], "比較衡量")
         string(data["text"], "発言", limit)
         introduced = self.register_evidence(data["evidence"], actor) if "evidence" in extra else set()
         used = set()
@@ -312,7 +369,7 @@ class Debate:
                 for value in data["plan"].values():
                     string(value, "プラン")
                 self.plan = data["plan"]
-                self.nodes["PLAN"] = dict(side=A, kind="plan", issue="PLAN", evidence_ids=set())
+                self.nodes["PLAN"] = dict(side=A, kind="plan", phase=self.phase, issue="PLAN", evidence_ids=set())
             number(len(array(data["issues"])), 1, self.config["max_issues"], "論点数")
             for issue in data["issues"]:
                 fields(issue, ("id", "label", "points"))
@@ -327,7 +384,7 @@ class Debate:
                     our_refs = self.grounds(point["grounds"])
                     used.update(our_refs)
                     self.register_node(f'{issue["id"]}.{key}', point, actor, "point", issue["id"], our_refs)
-        elif kind in ("attack", "defense"):
+        elif kind in ("attack", "defense", "rebuttal"):
             for rebuttal in array(data["rebuttals"]):
                 used.update(self.rebuttal(rebuttal, actor, kind))
             if kind == "defense":
@@ -344,15 +401,24 @@ class Debate:
                ("target_evidence_id",))
         self.identifier(rebuttal["id"], "R-", self.nodes)
         target_id = rebuttal["target_id"]
-        expect = ("plan", "point") if kind == "attack" else ("attack",)
+        expect = ("plan", "point", "rebuttal") if kind == "rebuttal" else (
+            ("plan", "point") if kind == "attack" else ("attack",))
         allowed = {key for key, node in self.nodes.items() if node["kind"] in expect and node["side"] != actor}
         refs([target_id], allowed, "反駁対象ID", 1)
         target = self.nodes[target_id]
+        if kind == "rebuttal" and self.phase >= 7:
+            first = 5 if actor == N else 6
+            previously_addressed = any(
+                node["side"] == actor and node.get("target_id") == target_id
+                for node in self.nodes.values()
+            )
+            require(target["phase"] >= first or previously_addressed,
+                    "第1反駁で扱えた対象への遅すぎる反論です")
         choice(rebuttal["target_type"], ("claim", "data", "warrant"), "対象区分")
         choice(rebuttal["attack_type"], ATTACKS, "反駁種別")
         if "target_evidence_id" in rebuttal:
             refs([rebuttal["target_evidence_id"]], target["evidence_ids"], "対象が引用した証拠ID", 1)
-        elif kind == "attack" and rebuttal["attack_type"] in ("source_credibility", "misrepresentation"):
+        elif kind in ("attack", "rebuttal") and rebuttal["attack_type"] in ("source_credibility", "misrepresentation"):
             raise ValueError("出典への攻撃は対象証拠IDを記入してください")
         used = self.grounds(rebuttal["grounds"])
         self.register_node(rebuttal["id"], rebuttal, actor, kind, target["issue"], used)
@@ -361,19 +427,32 @@ class Debate:
     def register_node(self, key, node, side, kind, issue, evidence_ids):
         for name in ("claim", "warrant"):
             string(node[name], name)
-        self.nodes[key] = dict(node, side=side, kind=kind, issue=issue, evidence_ids=evidence_ids)
+        self.nodes[key] = dict(node, side=side, kind=kind, phase=self.phase, issue=issue, evidence_ids=evidence_ids)
 
     def unattacked(self):
-        attacked = {node["target_id"] for node in self.nodes.values() if node["kind"] == "attack"}
+        attacked = {node["target_id"] for node in self.nodes.values() if node["kind"] in ("attack", "rebuttal")}
         return [key for key, node in self.nodes.items() if node["kind"] == "point" and key not in attacked]
 
     def plan_challenges(self):
         return {key for key, node in self.nodes.items()
-                if node["kind"] == "attack" and node["target_id"] == "PLAN"}
+                if node["kind"] in ("attack", "rebuttal") and node["target_id"] == "PLAN"}
 
     def vote(self, actor, data):
         fields(data, ("winner", "comparison", "decisive_ids", "uncertainties", "issues", "assessments"),
-               ("plan_evaluation",))
+               ("plan_evaluation", "weighing_basis", "review"))
+        if self.header.get("judge_review") == "assigned" or "review" in data:
+            review = data.get("review")
+            fields(review, ("tasks", "focus_ids", "focus", "opposing_argument", "flip_condition"))
+            require(review["tasks"] == self.judge_tasks(actor), "割り当てられた検討課題を記録してください")
+            refs(review["focus_ids"], self.nodes.keys() | self.issues.keys() | self.evidence.keys(), "重点論点ID", 1)
+            for key in ("focus", "opposing_argument", "flip_condition"):
+                string(review[key], key)
+        if self.modern:
+            fields(data.get("weighing_basis"), ("source", "criterion", "reason", "effect"))
+            basis = data["weighing_basis"]
+            choice(basis["source"], (*SIDES, "both", "judge"), "比較基準の提示者")
+            for key in ("criterion", "reason", "effect"):
+                string(basis[key], key)
         if "plan_evaluation" in data:
             challenges = self.plan_challenges()
             require(bool(challenges), "プランへの直接の反駁がないため評価欄は不要です")
@@ -423,7 +502,7 @@ class Debate:
         self.votes[actor] = data
 
     def public(self):
-        events = [e for e in self.events if e["kind"] not in {"vote", "prepare", "strategy", "restart", *OBSERVATIONS}]
+        events = [dict(e, event_line=i) if self.modern else e for i, e in enumerate(self.events, 2) if e["kind"] not in {"vote", "prepare", "strategy", "restart", *OBSERVATIONS}]
         return dict(header=self.header, events=events, evidence=self.evidence, unattacked=self.unattacked())
 
     def winner(self):
@@ -489,15 +568,20 @@ def main():
             events = []
             if args.command == "rejudge":
                 original, _ = load(args.original / "transcript.jsonl")
-                require(original.phase == 11, "10フェーズ終了後の正本が必要です")
+                require(original.phase == original.judging_phase, "全発言終了後の正本が必要です")
                 header = original.header.copy()
-                events = [e for e in original.events if e["phase"] <= 10]
+                # Preserve the contiguous prefix so rulings retain their transcript line numbers.
+                end = max((i for i, event in enumerate(original.events, 1)
+                           if event["phase"] < original.judging_phase or event["kind"] == "ruling"),
+                          default=0)
+                events = original.events[:end]
             else:
                 config = tomllib.loads(args.config.read_text(encoding="utf-8"))
-                header = dict(kind="start", version=1, topic=args.topic, conditions=args.condition,
+                header = dict(kind="start", version=2, topic=args.topic, conditions=args.condition,
                               common_urls=args.common_url, config=config)
             if args.judges is not None:
                 header["config"] = dict(header["config"], judges=args.judges)
+            header["judge_review"] = "assigned"
             header["meta"] = stamp(1)
             header["created_at"] = header["meta"]["timestamp"]
             debate = Debate(header)
@@ -528,7 +612,7 @@ def main():
         elif args.command == "public":
             result = debate.public()
         elif args.command == "render":
-            for name, content in render(debate, PHASES, A, N).items():
+            for name, content in render(debate, debate.phases, A, N).items():
                 atomic_write(args.session / name, content)
         print(jsonline(result), end="")
 

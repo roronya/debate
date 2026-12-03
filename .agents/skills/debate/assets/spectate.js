@@ -17,7 +17,7 @@ let follow = false;
 
 function buildStatus() {
   const box = document.getElementById("live-status");
-  const steps = Array.from({length:10}, (_,i) => {
+  const steps = Array.from({length:data.phaseLabels.length}, (_,i) => {
     const n = i + 1;
     return `<li data-phase="${n}" title="${h(phaseName(n))}">${n}</li>`;
   }).join("");
@@ -48,7 +48,7 @@ function updateStatus() {
   const badge = document.getElementById("live-badge");
   badge.dataset.status = live.status;
   setLabel("live-badge",t(live.status));
-  setLabel("live-phase", live.phase === 0 ? t("preparation") : live.phase === 11
+  setLabel("live-phase", live.phase === 0 ? t("preparation") : live.phase === data.phaseLabels.length + 1
     ? t(live.status === "complete" ? "decision" : "judging") : `${live.phase} · ${phaseName(live.phase)}`);
   for (const step of document.querySelectorAll(".live-steps li")) {
     const number = Number(step.dataset.phase);
@@ -62,7 +62,7 @@ function updateStatus() {
   }
   const time = Date.parse(live.lastEventAt ?? lastSync);
   setLabel("live-updated", `${t("lastUpdate")} · ${Number.isFinite(time) ? new Date(time).toLocaleTimeString(state.lang) : "—"}`);
-  setLabel("live-judges", live.phase === 11
+  setLabel("live-judges", live.phase === data.phaseLabels.length + 1
     ? `${t("judgesProgress")} · ${live.judged}/${live.judgeCount}　${t("judgesStarted")} · ${live.startedJudges}/${live.judgeCount}` : "");
   document.getElementById("live-connection").hidden = !disconnected;
   clockStatus();
