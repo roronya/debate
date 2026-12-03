@@ -14,3 +14,4 @@ summary = 1000
 [research]
 preparation_queries = 10
 attack_queries = 3
+second_rebuttal_queries = 2

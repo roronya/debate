@@ -132,6 +132,41 @@ def complete_public(judges=1):
 
 
 class ProtocolTest(unittest.TestCase):
+    def test_research_budget_follows_the_plan_and_rebuttals(self):
+        debate = new_debate(version=2)
+
+        def available():
+            return debate.next_with_research(debate.awaiting()).get("research_queries", {})
+
+        self.assertEqual(available(), {A: 10, N: 10})
+        prepare(debate)
+        add(debate, payload=opening(A))
+        strategy(debate)
+        self.assertEqual(available(), {})
+        add(debate, kind="stop")
+        strategy(debate)
+        self.assertEqual(available(), {N: 3})
+        add(debate, kind="research_started")
+        add(debate, kind="research_completed", payload=dict(
+            queries_used=2, limit_reached=False, source_fetch_failures=1))
+        add(debate, payload=opening(N))
+        strategy(debate)
+        add(debate, kind="stop")
+        strategy(debate)
+        self.assertEqual(available(), {N: 1})
+        with self.assertRaisesRegex(ValueError, "実行検索数"):
+            add(debate, kind="research_completed", payload=dict(
+                queries_used=2, limit_reached=True, source_fetch_failures=0))
+        add(debate, kind="research_completed", payload=dict(
+            queries_used=1, limit_reached=True, source_fetch_failures=0))
+        self.assertEqual(available(), {})
+        for side, expected in ((N, {}), (A, {A: 3}), (N, {N: 2}), (A, {A: 2})):
+            strategy(debate)
+            self.assertEqual(debate.awaiting()["actors"], [side])
+            self.assertEqual(available(), expected)
+            add(debate, payload=dict(text="比較します。", rebuttals=[], evidence=[]))
+        self.assertFalse(any(event["kind"].startswith("research_") for event in debate.public()["events"]))
+
     def test_new_format_rebuttal_qa_ruling_and_weighing(self):
         debate = new_debate(version=2)
         prepare(debate)

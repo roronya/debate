@@ -144,7 +144,7 @@ def settings(config):
     fields(config["limits"], ("opening", "question", "answer", "attack", "defense", "summary"))
     for name, value in config["limits"].items():
         require(type(value) is int and value > 0, f"{name} の文字数は正の整数です")
-    fields(config["research"], ("preparation_queries", "attack_queries"))
+    fields(config["research"], ("preparation_queries", "attack_queries"), ("second_rebuttal_queries",))
     for name, value in config["research"].items():
         require(type(value) is int and value >= 0, f"{name} は非負整数です")
 
@@ -209,6 +209,31 @@ class Debate:
         return dict(kind=move, phase=self.phase, actors=[actor], exchange=self.exchange,
                     may_stop=not self.pending, label=label, limit=self.config["limits"][move],
                     source_minutes=minutes)
+
+    def research_remaining(self, turn, actor):
+        phase = turn["phase"]
+        config = self.config["research"]
+        if actor not in turn["actors"]:
+            return 0
+        if turn["kind"] == "prepare":
+            budget, phases = config["preparation_queries"], (0,)
+        elif self.modern and turn["kind"] in ("opening", "rebuttal") and phase in (3, 5, 6):
+            budget = config["attack_queries"]
+            phases = (3, 5) if actor == N else (6,)
+        elif self.modern and turn["kind"] == "rebuttal" and phase in (7, 8):
+            budget, phases = config.get("second_rebuttal_queries", 0), (phase,)
+        elif not self.modern and turn["kind"] == "attack":
+            budget, phases = config["attack_queries"], (phase,)
+        else:
+            return 0
+        used = sum(e["payload"].get("queries_used", 0) for e in self.events
+                   if e["kind"] == "research_completed" and e["actor"] == actor and e["phase"] in phases)
+        return budget - used
+
+    def next_with_research(self, turn):
+        remaining = {actor: self.research_remaining(turn, actor) for actor in turn["actors"]}
+        available = {actor: count for actor, count in remaining.items() if count > 0}
+        return dict(turn, research_queries=available) if available else turn
 
     def advance(self):
         self.phase += 1
@@ -277,12 +302,27 @@ class Debate:
             require(actor == "moderator" and expected["kind"] == "complete", "音声は判定確定後に登録します")
             require(DIGEST_NAME.fullmatch(data["filename"]), "公開音声には所定のファイル名を使用してください")
             self.audio_digest = data["filename"]
+        elif kind.startswith("research_"):
+            remaining = self.research_remaining(expected, actor)
+            if kind == "research_completed" and data != {}:
+                fields(data, ("queries_used", "limit_reached", "source_fetch_failures"), ("failure_reason",))
+                require(remaining > 0, "調査段階・担当者・検索枠が不正です")
+                number(data["queries_used"], 0, remaining, "実行検索数")
+                require(type(data["limit_reached"]) is bool and data["limit_reached"] == (data["queries_used"] == remaining),
+                        "検索上限への到達状況が実行検索数と一致しません")
+                failures = data["source_fetch_failures"]
+                require(type(failures) is int and failures >= 0, "原典取得失敗数は非負整数です")
+                if "failure_reason" in data:
+                    string(data["failure_reason"], "調査失敗の理由")
+            else:
+                fields(data, ())
+                legacy_phase = phase == 0 or phase in ((5, 6) if self.modern else (3, 6))
+                require(remaining > 0 or (legacy_phase and actor in expected["actors"]),
+                        "調査段階または担当者が不正です")
         else:
             fields(data, ())
             require(expected["kind"] != "complete", "完了後はこのイベントを記録できません")
-            if kind.startswith("research_"):
-                require((phase == 0 or (phase in (5, 6) if self.modern else phase in (3, 6))) and actor in expected["actors"], "調査段階または担当者が不正です")
-            elif kind == "judge_started":
+            if kind == "judge_started":
                 require(expected["kind"] == "vote" and actor in expected["actors"], "現在の審判手番が必要です")
             else:
                 require(actor == "moderator", "進行状況は司会が記録します")
@@ -614,6 +654,8 @@ def main():
         elif args.command == "render":
             for name, content in render(debate, debate.phases, A, N).items():
                 atomic_write(args.session / name, content)
+        if args.command in ("init", "next", "add"):
+            result = debate.next_with_research(result)
         print(jsonline(result), end="")
 
 

@@ -99,3 +99,8 @@ version 2 の票には `weighing_basis: {"source":"judge","criterion":"…","rea
 ```
 
 `tasks` は `next` の `judge_tasks` で当該ジャッジに割り当てられた配列を順序どおり記録する。`focus_ids` は公開済みの論点・反駁・証拠ID（プランを含む）を1件以上指定する。
+
+
+## 調査の集計
+
+`research_completed` の payload は `{"queries_used":2,"limit_reached":false,"source_fetch_failures":1,"failure_reason":"原典PDFの取得に失敗"}`。件数は今回の調査分を記録し、`limit_reached` は今回の実行数が調査開始時点の残数と一致した場合に真とする。取得できなかった原典は資料単位で数え、別のURLで同じ原典を確認できた資料は含めない。`failure_reason` は任意で、検索ツールが利用できなかった場合などに使う。集計は正本に保存し、陣営・審判向けの公開スナップショットには含めない。旧ログの空payloadも読み込める。
