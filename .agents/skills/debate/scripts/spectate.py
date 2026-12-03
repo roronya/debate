@@ -51,7 +51,7 @@ def project(raw):
         record = parse(line)
         before = debate.awaiting()
         was_interrupted = debate.interrupted
-        debate.add(record)
+        debate.add(record, replay=True)
         after = debate.awaiting()
         kind, actor = record["kind"], record["actor"]
         if was_interrupted and not debate.interrupted:

@@ -78,7 +78,7 @@ def collect(session, language):
             raise ValueError("Missing or damaged transcript")
         debate = Debate(header)
         for _, item in lines[1:]:
-            debate.add(item)
+            debate.add(item, replay=True)
         winner = debate.winner()
         registered_audio = debate.audio_digest
     except (ValueError, KeyError, TypeError, AttributeError, IndexError):

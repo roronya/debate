@@ -148,17 +148,18 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(available(), {N: 3})
         add(debate, kind="research_started")
         add(debate, kind="research_completed", payload=dict(
-            queries_used=2, limit_reached=False, source_fetch_failures=1))
+            start_line=len(debate.events)+1, queries_used=2, limit_reached=False, source_fetch_failures=1))
         add(debate, payload=opening(N))
         strategy(debate)
         add(debate, kind="stop")
         strategy(debate)
         self.assertEqual(available(), {N: 1})
+        add(debate, kind="research_started")
         with self.assertRaisesRegex(ValueError, "実行検索数"):
             add(debate, kind="research_completed", payload=dict(
-                queries_used=2, limit_reached=True, source_fetch_failures=0))
+                start_line=len(debate.events)+1, more_queries_needed=True, queries_used=2, limit_reached=True, source_fetch_failures=0))
         add(debate, kind="research_completed", payload=dict(
-            queries_used=1, limit_reached=True, source_fetch_failures=0))
+            start_line=len(debate.events)+1, more_queries_needed=False, queries_used=1, limit_reached=True, source_fetch_failures=0))
         self.assertEqual(available(), {})
         for side, expected in ((N, {}), (A, {A: 3}), (N, {N: 2}), (A, {A: 2})):
             strategy(debate)
@@ -166,6 +167,23 @@ class ProtocolTest(unittest.TestCase):
             self.assertEqual(available(), expected)
             add(debate, payload=dict(text="比較します。", rebuttals=[], evidence=[]))
         self.assertFalse(any(event["kind"].startswith("research_") for event in debate.public()["events"]))
+
+    def test_research_completion_matches_one_start(self):
+        debate = new_debate(version=2)
+        report = dict(start_line=2, queries_used=1, limit_reached=False, source_fetch_failures=0)
+        with self.assertRaises(ValueError):
+            add(debate, "research_completed", A, report)
+        add(debate, "research_started", A)
+        for payload in ({}, dict(report, queries_used=10, limit_reached=True)):
+            with self.assertRaises(ValueError):
+                add(debate, "research_completed", A, payload)
+        with self.assertRaises(ValueError):
+            add(debate, "prepare", A)
+        add(debate, "research_completed", A, report)
+        add(debate, "research_started", A)
+        with self.assertRaises(ValueError):
+            add(debate, "research_completed", A, report)
+        self.assertEqual(debate.research_remaining(debate.awaiting(), A), 9)
 
     def test_new_format_rebuttal_qa_ruling_and_weighing(self):
         debate = new_debate(version=2)

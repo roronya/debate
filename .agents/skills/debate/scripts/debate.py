@@ -152,7 +152,9 @@ def settings(config):
 class Debate:
     def __init__(self, header):
         fields(header, ("kind", "version", "topic", "conditions", "common_urls", "config", "created_at"),
-               ("meta", "judge_review"))
+               ("meta", "judge_review", "research_tracking"))
+        if "research_tracking" in header:
+            choice(header["research_tracking"], ("paired",), "調査記録方式")
         if "judge_review" in header:
             choice(header["judge_review"], ("assigned",), "ジャッジの検討課題の方式")
         validate_meta(header, 1)
@@ -233,7 +235,11 @@ class Debate:
     def next_with_research(self, turn):
         remaining = {actor: self.research_remaining(turn, actor) for actor in turn["actors"]}
         available = {actor: count for actor, count in remaining.items() if count > 0}
-        return dict(turn, research_queries=available) if available else turn
+        result = dict(turn, research_queries=available) if available else dict(turn)
+        pending = {actor: self.pending_research(turn["phase"], actor) for actor in available}
+        if any(pending.values()):
+            result["research_start_lines"] = {actor: line for actor, line in pending.items() if line}
+        return result
 
     def advance(self):
         self.phase += 1
@@ -241,7 +247,13 @@ class Debate:
         self.pending = None
         self.strategy.clear()
 
-    def add(self, event):
+    def pending_research(self, phase, actor):
+        for line, event in reversed(list(enumerate(self.events, 2))):
+            if event["phase"] == phase and event["actor"] == actor and event["kind"].startswith("research_"):
+                return line if event["kind"] == "research_started" else None
+        return None
+
+    def add(self, event, *, replay=False):
         fields(event, ("kind", "phase", "actor", "payload"), ("meta",))
         validate_meta(event, len(self.events) + 2)
         event_id = event.get("meta", {}).get("id")
@@ -249,6 +261,7 @@ class Debate:
         expected = self.awaiting()
         kind, phase, actor, data = (event[k] for k in ("kind", "phase", "actor", "payload"))
         require(type(phase) is int and phase == expected["phase"], "フェーズが現在位置と一致しません")
+        strict = not replay or self.header.get("research_tracking") == "paired"
         if kind == "ruling":
             fields(data, ("event_line", "rule", "passage", "effect"))
             require(self.modern and actor == "moderator" and not self.votes
@@ -262,7 +275,7 @@ class Debate:
                 string(data[key], key)
             require(data["passage"] in target["payload"]["text"], "対象箇所は公開発言から引用してください")
         elif kind in OBSERVATIONS:
-            self.observe(kind, phase, actor, data, expected)
+            self.observe(kind, phase, actor, data, expected, strict)
         elif kind == "restart":
             require(expected["kind"] != "complete", "完了後は再生成できません")
             if expected["kind"] == "vote":
@@ -272,6 +285,7 @@ class Debate:
             fields(data, ("reason",))
             choice(data["reason"], ("agent_unavailable", "resume", "invalid_output"), "再生成理由")
         else:
+            require(not strict or not self.pending_research(phase, actor), "手番を確定する前に調査完了を記録してください")
             require(actor in expected["actors"], "この手番の担当ではありません")
             require(kind == expected["kind"] or (kind == "stop" and expected["kind"] == "question"),
                     "この手番では実行できない操作です")
@@ -296,7 +310,7 @@ class Debate:
         if event_id:
             self.event_ids.add(event_id)
 
-    def observe(self, kind, phase, actor, data, expected):
+    def observe(self, kind, phase, actor, data, expected, strict):
         if kind == "audio_digest_generated":
             fields(data, ("filename",))
             require(actor == "moderator" and expected["kind"] == "complete", "音声は判定確定後に登録します")
@@ -304,8 +318,22 @@ class Debate:
             self.audio_digest = data["filename"]
         elif kind.startswith("research_"):
             remaining = self.research_remaining(expected, actor)
-            if kind == "research_completed" and data != {}:
-                fields(data, ("queries_used", "limit_reached", "source_fetch_failures"), ("failure_reason",))
+            pending = self.pending_research(phase, actor)
+            if strict:
+                require(remaining > 0, "調査段階・担当者・検索枠が不正です")
+                if kind == "research_started":
+                    require(pending is None, "この手番の調査は既に開始されています")
+                else:
+                    require(pending is not None, "対応する未完了の調査がありません")
+            if kind == "research_completed" and (strict or data != {}):
+                fields(data, ("queries_used", "limit_reached", "source_fetch_failures"), ("failure_reason", "start_line", "more_queries_needed"))
+                if strict or "start_line" in data:
+                    require(type(data.get("start_line")) is int and data["start_line"] == pending, "調査開始行が一致しません")
+                if strict or "more_queries_needed" in data:
+                    if data["limit_reached"]:
+                        require(type(data.get("more_queries_needed")) is bool, "追加検索が必要だったかを記録してください")
+                    else:
+                        require("more_queries_needed" not in data, "追加検索の要否は上限到達時のみ記録します")
                 require(remaining > 0, "調査段階・担当者・検索枠が不正です")
                 number(data["queries_used"], 0, remaining, "実行検索数")
                 require(type(data["limit_reached"]) is bool and data["limit_reached"] == (data["queries_used"] == remaining),
@@ -557,7 +585,7 @@ def load(path):
     header, *events = [json.loads(line) for line in raw[:-1].split("\n")]
     debate = Debate(header)
     for event in events:
-        debate.add(event)
+        debate.add(event, replay=True)
     return debate, raw
 
 
@@ -617,7 +645,7 @@ def main():
                 events = original.events[:end]
             else:
                 config = tomllib.loads(args.config.read_text(encoding="utf-8"))
-                header = dict(kind="start", version=2, topic=args.topic, conditions=args.condition,
+                header = dict(kind="start", version=2, research_tracking="paired", topic=args.topic, conditions=args.condition,
                               common_urls=args.common_url, config=config)
             if args.judges is not None:
                 header["config"] = dict(header["config"], judges=args.judges)
@@ -626,7 +654,7 @@ def main():
             header["created_at"] = header["meta"]["timestamp"]
             debate = Debate(header)
             for event in events:
-                debate.add(event)
+                debate.add(event, replay=True)
             atomic_write(log, jsonline(header) + "".join(map(jsonline, events)))
         else:
             debate, raw = load(log)

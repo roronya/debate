@@ -57,7 +57,8 @@ class SpectatorTest(unittest.TestCase):
     def test_committed_records_and_derived_sequences(self):
         debate = new_debate()
         observation(debate, "research_started", A)
-        observation(debate, "research_completed", A)
+        observation(debate, "research_completed", A, start_line=2, queries_used=0,
+                    limit_reached=False, source_fetch_failures=0)
         latest = project(journal(debate))
         self.assertEqual(latest["state"]["phase"], 0)
         self.assertEqual([e["type"] for e in latest["updates"]],
