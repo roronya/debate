@@ -13,7 +13,7 @@
 {"id":"E-1","source":{"type":"paper","title":"資料名","uri":"https://example.org/study","retrieved_at":"2026-01-01","author":"著者名","publisher":"発行主体","published_at":"2025-01-01"},"excerpt":"原文を短く正確に引用","location":"第3節","context":"前後の文脈と調査対象"}
 ```
 
-`source.type` は現行の公開情報では `web` または `paper`。
+`source.type` は `web`、`paper`、`internal`（社内情報）のいずれか。`internal` でも `uri` は必須で、社内Wiki・チケット・チャット等の永続リンク（https/http）を記入する。`author`・`publisher` には部署名や文書の管理者を記す。
 
 ## 質疑 `question`、`answer`、`stop`
 

@@ -172,6 +172,19 @@ class ProtocolTest(unittest.TestCase):
             add(debate, payload=dict(text="新論点", references=["N-2"]))
         add(debate, payload=dict(text="比較します。", references=["A-1"]))
 
+    def test_internal_source_type_is_accepted_and_unknown_is_rejected(self):
+        for source_type, ok in (("internal", True), ("rumor", False)):
+            debate = new_debate()
+            prepare(debate)
+            payload = opening(A)
+            payload["evidence"][0]["source"]["type"] = source_type
+            if ok:
+                add(debate, payload=payload)
+                self.assertEqual(debate.public()["evidence"]["E-1"]["source"]["type"], "internal")
+            else:
+                with self.assertRaises(ValueError):
+                    add(debate, payload=payload)
+
     def test_defense_cannot_introduce_sources_or_attack_opening(self):
         debate = new_debate()
         prepare(debate)

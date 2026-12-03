@@ -271,7 +271,7 @@ class Debate:
             self.identifier(item["id"], "E-", self.evidence)
             source = item["source"]
             fields(source, ("type", "title", "uri", "retrieved_at"), ("author", "publisher", "published_at"))
-            choice(source["type"], ("web", "paper"), "source.type")
+            choice(source["type"], ("web", "paper", "internal"), "source.type")
             url(source["uri"])
             string(source["retrieved_at"], "取得日")
             date.fromisoformat(source["retrieved_at"])
