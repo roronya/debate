@@ -95,7 +95,10 @@ def collect(session, language):
         audio = audio_data(session / registered_audio, DIGEST_TYPES[registered_audio.rsplit(".", 1)[1]])
     elif winner and "meta" not in header:
         audio = digest(session)  # Keep the original audio convention for archived reports.
+    summary_path = session / "overview-summary.json"
+    summary = json.loads(summary_path.read_text(encoding="utf-8")) if winner and summary_path.is_file() else {}
     return {
+        "summary": summary,
         "language": language, "header": header, "events": events, "winner": winner,
         "phaseLabels": [item[2] for item in (KO_SHIEN_PHASES if header.get("version") == 2 else PHASES)], "incomplete": incomplete,
         "malformed": malformed, "backupEvidence": fallback_evidence,

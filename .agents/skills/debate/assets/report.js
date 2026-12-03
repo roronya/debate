@@ -337,7 +337,10 @@ function overview() {
   const audio = typeof data.audio === "string" && /^data:audio\/(mpeg|mp4|ogg|wav|webm);base64,[A-Za-z0-9+/=]+$/.test(data.audio)
     ? `<section class="card"><h2>${msg("audio")}</h2><audio controls preload="none" src="${h(data.audio)}"></audio></section>` : "";
   const conditions = list(obj(data.header).conditions);
-  return `${summaryCards}${audio}<section class="card"><h2>${msg("plan")}</h2>
+  const summary = list(obj(data.summary)[state.lang]).filter(str);
+  const assessment = summary.length ? `<section class="card"><h2>${state.lang === "en" ? "Overall assessment" : "総評"}</h2>
+    ${summary.map(paragraph => `<p>${h(paragraph)}</p>`).join("")}</section>` : "";
+  return `${summaryCards}${assessment}${audio}<section class="card"><h2>${msg("plan")}</h2>
     ${Object.keys(plan).length ? planText() + speechLink(links.nodes.get("PLAN")?.event) : empty()}
     ${conditions.length ? `<h3>${msg("conditions")}</h3>${items(conditions,h)}` : ""}</section>
     <section class="card"><h2>${msg("issues")}</h2>${issueList || empty()}</section>
