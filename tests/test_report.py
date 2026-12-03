@@ -142,35 +142,42 @@ class ReportTest(unittest.TestCase):
             self.assertEqual(N, legacy["winner"])
             self.assertNotIn("plan_evaluation", legacy["events"][-1]["payload"])
 
-    def test_audio_is_optional_and_embedded_locally(self):
-        with tempfile.TemporaryDirectory() as folder:
-            session = Path(folder)
-            self.assertIsNone(collect(session, "ja")["audio"])
-            (session / "audio-digest.wav").write_bytes(b"RIFFtest")
-            self.assertIsNone(collect(session, "ja")["audio"])
-            save(session, finish(1))
-            self.assertEqual("data:audio/wav;base64,UklGRnRlc3Q=", collect(session, "ja")["audio"])
-            self.assertIn("data:audio/wav;base64,UklGRnRlc3Q=", render_report(session))
-
-    def test_cli_generates_standalone_report_with_registered_audio(self):
+    def test_archived_audio_records_allow_text_reports_but_cannot_be_added(self):
         with tempfile.TemporaryDirectory() as folder:
             session = Path(folder)
             debate = finish(1)
             debate.header["meta"] = stamp(1)
-            save(session, debate)
-            (session / "audio-digest.wav").write_bytes(b"RIFFtest")
+            log = save(session, debate)
+            original = log.read_text(encoding="utf-8")
+            payload = {"filename": "audio-digest.wav"}
+            (session / payload["filename"]).write_bytes(b"RIFFtest")
             (session / "overview-summary.json").write_text(jsonline({"ja": ["判定の総評"]}), encoding="utf-8")
-            self.assertIsNone(collect(session, "ja")["audio"])
 
-            command = [sys.executable, str(SKILL / "scripts/debate.py"), str(session),
-                       "add", "audio_digest_generated", str(debate.judging_phase), "moderator"]
-            subprocess.run(command, input=jsonline({"filename": "audio-digest.wav"}),
-                           text=True, check=True, capture_output=True)
+            engine = [sys.executable, str(SKILL / "scripts/debate.py"), str(session)]
+            kind = "audio_digest_generated"
+            phase = debate.judging_phase
+            rejected = subprocess.run([*engine, "add", kind, str(phase), "moderator"],
+                                      input=jsonline(payload), text=True, capture_output=True)
+            self.assertNotEqual(0, rejected.returncode)
+            self.assertIn("音声登録は廃止", rejected.stderr)
+            self.assertEqual(original, log.read_text(encoding="utf-8"))
+
+            historical = dict(kind=kind, phase=phase, actor="moderator", payload=payload,
+                              meta=stamp(len(debate.events) + 2))
+            archived = original + jsonline(historical)
+            log.write_text(archived, encoding="utf-8")
+            validated = subprocess.run([*engine, "validate"], check=True, capture_output=True, text=True)
+            self.assertEqual("complete", json.loads(validated.stdout)["kind"])
+            public = subprocess.run([*engine, "public"], check=True, capture_output=True, text=True)
+            self.assertFalse(any(event["kind"] == kind for event in json.loads(public.stdout)["events"]))
             subprocess.run([sys.executable, str(SKILL / "scripts/report.py"), str(session)],
                            check=True, capture_output=True)
             html = (session / "report.html").read_text(encoding="utf-8")
-            self.assertIn("data:audio/wav;base64,UklGRnRlc3Q=", html)
+            self.assertNotIn("data:audio/", html)
+            self.assertNotIn("<audio", html)
             self.assertIn("判定の総評", html)
+            self.assertEqual(N, collect(session, "ja")["winner"])
+            self.assertEqual(archived, log.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

@@ -78,7 +78,6 @@ th, td { width: 9rem; text-align: start; vertical-align: top; border: 1px solid 
 th { background: var(--soft) }
 th:first-child { position: sticky; inset-inline-start: 0 }
 .notice { padding: .65rem .8rem; background: var(--soft); border-left: 3px solid var(--amber); border-radius: .35rem; margin: 0 0 .8rem }
-audio { width: min(100%, 42rem); display: block }
 @media (max-width: 630px) {
   main { padding-top: 1rem }
   header { flex-direction: column; gap: .45rem }

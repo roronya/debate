@@ -20,9 +20,6 @@ A, N = "affirmative", "negative"
 SIDES = (A, N)
 OBSERVATIONS = {"research_started", "research_completed", "judge_started", "error", "resume",
                 "audio_digest_generated"}
-DIGEST_TYPES = {"mp3": "audio/mpeg", "m4a": "audio/mp4", "ogg": "audio/ogg",
-                "wav": "audio/wav", "webm": "audio/webm"}
-DIGEST_NAME = re.compile(r"(audio-digest|audio_digest|digest)\.(mp3|m4a|ogg|wav|webm)")
 PHASES = (
     (A, "opening", "肯定側メリット", 3),
     (N, "qa", "否定側質疑", 3),
@@ -183,7 +180,6 @@ class Debate:
         self.nodes = {}
         self.votes = {}
         self.plan = None
-        self.audio_digest = None
 
     def judge_tasks(self, actor):
         return list(JUDGE_ASSIGNMENTS[(int(actor[1:]) - 1) % len(JUDGE_ASSIGNMENTS)])
@@ -273,6 +269,14 @@ class Debate:
             for key in ("rule", "passage", "effect"):
                 string(data[key], key)
             require(data["passage"] in target["payload"]["text"], "対象箇所は公開発言から引用してください")
+        elif kind == "audio_digest_generated":
+            # Keep archived transcript records in place so their line numbers stay stable.
+            require(replay, "音声登録は廃止されました")
+            fields(data, ("filename",))
+            require(actor == "moderator" and expected["kind"] == "complete", "旧音声記録の担当者・手番が不正です")
+            filename = data["filename"]
+            require(isinstance(filename, str) and re.fullmatch(r"(audio-digest|audio_digest|digest)\.(mp3|m4a|ogg|wav|webm)", filename),
+                    "旧音声記録のファイル名が不正です")
         elif kind in OBSERVATIONS:
             self.observe(kind, phase, actor, data, expected, strict)
         elif kind == "restart":
@@ -308,12 +312,7 @@ class Debate:
             self.event_ids.add(event_id)
 
     def observe(self, kind, phase, actor, data, expected, strict):
-        if kind == "audio_digest_generated":
-            fields(data, ("filename",))
-            require(actor == "moderator" and expected["kind"] == "complete", "音声は判定確定後に登録します")
-            require(DIGEST_NAME.fullmatch(data["filename"]), "公開音声には所定のファイル名を使用してください")
-            self.audio_digest = data["filename"]
-        elif kind.startswith("research_"):
+        if kind.startswith("research_"):
             remaining = self.research_remaining(expected, actor)
             pending = self.pending_research(phase, actor)
             if strict:
@@ -660,13 +659,6 @@ def main():
             data = args.file.read_text(encoding="utf-8") if args.file else sys.stdin.read()
             event = dict(kind=args.kind, phase=args.phase, actor=args.actor, payload=json.loads(data),
                          meta=stamp(len(debate.events) + 2))
-            if args.kind == "audio_digest_generated":
-                fields(event["payload"], ("filename",))
-                filename = event["payload"]["filename"]
-                require(isinstance(filename, str) and DIGEST_NAME.fullmatch(filename), "公開音声名が不正です")
-                audio = args.session / filename
-                require(audio.is_file() and not audio.is_symlink() and audio.stat().st_size,
-                        "公開する音声ファイルがありません")
             if args.kind == "vote" and debate.plan_challenges():
                 require(isinstance(event["payload"], dict) and "plan_evaluation" in event["payload"],
                         "プランへの直接の反駁を plan_evaluation に記録してください")
