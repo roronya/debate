@@ -138,14 +138,18 @@ class ProtocolTest(unittest.TestCase):
         def available():
             return debate.next_with_research(debate.awaiting()).get("research_queries", {})
 
-        self.assertEqual(available(), {A: 10, N: 10})
+        research = CONFIG["research"]
+        preparation = research["preparation_queries"]
+        attack = research["attack_queries"]
+        second_rebuttal = research["second_rebuttal_queries"]
+        self.assertEqual(available(), {A: preparation, N: preparation})
         prepare(debate)
         add(debate, payload=opening(A))
         strategy(debate)
         self.assertEqual(available(), {})
         add(debate, kind="stop")
         strategy(debate)
-        self.assertEqual(available(), {N: 3})
+        self.assertEqual(available(), {N: attack})
         add(debate, kind="research_started")
         add(debate, kind="research_completed", payload=dict(
             start_line=len(debate.events)+1, queries_used=2, limit_reached=False, source_fetch_failures=1))
@@ -153,15 +157,15 @@ class ProtocolTest(unittest.TestCase):
         strategy(debate)
         add(debate, kind="stop")
         strategy(debate)
-        self.assertEqual(available(), {N: 1})
+        self.assertEqual(available(), {N: attack - 2})
         add(debate, kind="research_started")
         with self.assertRaisesRegex(ValueError, "実行検索数"):
             add(debate, kind="research_completed", payload=dict(
-                start_line=len(debate.events)+1, more_queries_needed=True, queries_used=2, limit_reached=True, source_fetch_failures=0))
+                start_line=len(debate.events)+1, more_queries_needed=True, queries_used=attack - 1, limit_reached=True, source_fetch_failures=0))
         add(debate, kind="research_completed", payload=dict(
-            start_line=len(debate.events)+1, more_queries_needed=False, queries_used=1, limit_reached=True, source_fetch_failures=0))
+            start_line=len(debate.events)+1, more_queries_needed=False, queries_used=attack - 2, limit_reached=True, source_fetch_failures=0))
         self.assertEqual(available(), {})
-        for side, expected in ((N, {}), (A, {A: 3}), (N, {N: 2}), (A, {A: 2})):
+        for side, expected in ((N, {}), (A, {A: attack}), (N, {N: second_rebuttal}), (A, {A: second_rebuttal})):
             strategy(debate)
             self.assertEqual(debate.awaiting()["actors"], [side])
             self.assertEqual(available(), expected)
@@ -183,7 +187,7 @@ class ProtocolTest(unittest.TestCase):
         add(debate, "research_started", A)
         with self.assertRaises(ValueError):
             add(debate, "research_completed", A, report)
-        self.assertEqual(debate.research_remaining(debate.awaiting(), A), 9)
+        self.assertEqual(debate.research_remaining(debate.awaiting(), A), CONFIG["research"]["preparation_queries"] - 1)
 
     def test_new_format_rebuttal_qa_ruling_and_weighing(self):
         debate = new_debate(version=2)
@@ -277,12 +281,13 @@ class ProtocolTest(unittest.TestCase):
         self.assertIn("A-1.inherency", debate.unattacked())
         self.assertEqual(debate.awaiting()["kind"], "vote")
 
-    def test_question_and_answer_alternate_to_fifth(self):
+    def test_question_and_answer_alternate_to_configured_limit(self):
         debate = new_debate()
         prepare(debate)
         add(debate, payload=opening(A))
         strategy(debate)
-        for exchange in range(1, 6):
+        self.assertEqual(debate.awaiting()["max_exchanges"], CONFIG["max_exchanges"])
+        for exchange in range(1, CONFIG["max_exchanges"] + 1):
             question = dict(text="再確認します。", exchange=exchange, targets=["PLAN"])
             with self.assertRaisesRegex(ValueError, "担当"):
                 add(debate, actor=A, payload=question)
@@ -302,6 +307,15 @@ class ProtocolTest(unittest.TestCase):
         invalid["issues"] *= debate.config["max_issues"] + 1
         with self.assertRaisesRegex(ValueError, "論点数"):
             add(debate, payload=invalid)
+        debate = new_debate()
+        prepare(debate)
+        max_issues = CONFIG["max_issues"]
+        self.assertEqual(debate.awaiting()["max_issues"], max_issues)
+        payload = opening(A)
+        issue = payload["issues"][0]
+        payload["issues"] = [dict(issue, id=f"A-{i}") for i in range(1, max_issues + 1)]
+        add(debate, payload=payload)
+
         debate = complete_public()
         with self.assertRaisesRegex(ValueError, "未許可"):
             add(debate, payload=dict(text="新規資料", references=["A-1"], evidence=[evidence("E-2")]))

@@ -135,8 +135,9 @@ def settings(config):
     fields(config, ("judges", "max_issues", "max_exchanges", "verification_mode", "limits", "research"))
     judges = config["judges"]
     require(type(judges) is int and judges > 0 and judges % 2, "ジャッジ数は正の奇数です")
-    number(config["max_issues"], 1, 3, "メリット・デメリット件数")
-    number(config["max_exchanges"], 1, 5, "質疑往復数")
+    for name, label in (("max_issues", "メリット・デメリット件数"), ("max_exchanges", "質疑往復数")):
+        value = config[name]
+        require(type(value) is int and value > 0, f"{label} は正の整数です")
     choice(config["verification_mode"], ("evidence_critical", "strict"), "証拠検証モード")
     fields(config["limits"], ("opening", "question", "answer", "attack", "defense", "summary"))
     for name, value in config["limits"].items():
@@ -199,11 +200,15 @@ class Debate:
                         source_minutes=self.prep_times[self.phase])
         side, kind, label, minutes = self.phases[self.phase - 1]
         if kind != "qa":
-            return dict(kind=kind, phase=self.phase, actors=[side], label=label, source_minutes=minutes,
+            turn = dict(kind=kind, phase=self.phase, actors=[side], label=label, source_minutes=minutes,
                         limit=self.config["limits"]["attack" if kind == "rebuttal" else kind])
+            if kind == "opening":
+                turn["max_issues"] = self.config["max_issues"]
+            return turn
         move = "answer" if self.pending else "question"
         actor = next(s for s in SIDES if s != side) if self.pending else side
         return dict(kind=move, phase=self.phase, actors=[actor], exchange=self.exchange,
+                    max_exchanges=self.config["max_exchanges"],
                     may_stop=not self.pending, label=label, limit=self.config["limits"][move],
                     source_minutes=minutes)
 
