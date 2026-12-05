@@ -16,7 +16,8 @@ sys.path.insert(0, str(SKILL / "scripts"))
 from debate import A, AXES, N, PHASES, POINTS, Debate, jsonline, load  # noqa: E402
 from render import render  # noqa: E402
 
-CONFIG = tomllib.loads((SKILL / "config.toml").read_text())
+CONFIG = dict(tomllib.loads((SKILL / "config.toml").read_text()), max_issues=3, max_exchanges=5,
+              research=dict(preparation_queries=10, attack_queries=3, second_rebuttal_queries=2))
 TOPIC = "公立図書館は同意した利用者に期限通知を送るべきである"
 
 

@@ -135,8 +135,8 @@ def settings(config):
     fields(config, ("judges", "max_issues", "max_exchanges", "verification_mode", "limits", "research"))
     judges = config["judges"]
     require(type(judges) is int and judges > 0 and judges % 2, "ジャッジ数は正の奇数です")
-    number(config["max_issues"], 1, 3, "メリット・デメリット件数")
-    number(config["max_exchanges"], 1, 5, "質疑往復数")
+    number(config["max_issues"], 1, 5, "メリット・デメリット件数")
+    number(config["max_exchanges"], 1, 10, "質疑往復数")
     choice(config["verification_mode"], ("evidence_critical", "strict"), "証拠検証モード")
     fields(config["limits"], ("opening", "question", "answer", "attack", "defense", "summary"))
     for name, value in config["limits"].items():

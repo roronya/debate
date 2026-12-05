@@ -18,6 +18,9 @@ const labels = {
   transcript:["議事録","Transcript"], report:["ディベートレポート","Debate report"], topicMissing:["論題の記録なし","Motion unavailable"],
   theme:["配色","Theme"], auto:["自動","Automatic"], light:["ライト","Light"], dark:["ダーク","Dark"],
   language:["表示言語","Display language"], affirmative:["肯定側","Affirmative"], negative:["否定側","Negative"],
+  assessment:["総評","Overall assessment"], reflection:["試合後の振り返り","Post-debate review"],
+  affirmativeAdvice:["肯定側への助言","Advice for the affirmative"], negativeAdvice:["否定側への助言","Advice for the negative"],
+  topicAdvice:["論題提出者への助言","Advice for the motion setter"], skillReview:["ディベートスキルの振り返り","Debate skill review"],
   judge:["ジャッジ","Judge"], decision:["競技判定","Debate verdict"], pending:["判定未確定","Verdict pending"],
   wins:["の勝利"," wins"], votes:["得票","Votes"], plan:["肯定側の具体的プラン","Affirmative plan"],
   definition:["対象と定義","Scope and definition"], implementation:["実施方法","Implementation"],
@@ -191,11 +194,31 @@ function indexRecords() {
 
 
 function reference(id) {
+  if (links.votes.has(id)) return anchor("overview", `judge-${id}`, id);
   if (links.evidence.has(id)) return anchor("evidence", id);
   if (links.nodes.has(id) || links.issues.has(id)) return anchor("flow", id);
   const speech = links.speeches.get(id);
   if (speech) return anchor("transcript", speech.id, id);
   return h(id);
+}
+
+function referencedParagraphs(paragraphs) {
+  return list(paragraphs).filter(str).map(paragraph => {
+    const linkedText = paragraph.split(/(\b(?:PLAN|Q-\d+-\d+|[ERS]-\d+|J\d+|[AN]-\d+(?:\.(?:inherency|significance|solvency|uniqueness|link|impact))?)\b)/)
+      .map((part, index) => index % 2 ? reference(part) : h(part)).join("");
+    return `<p>${linkedText}</p>`;
+  }).join("");
+}
+
+function postDebateReview(summary) {
+  const reflection = obj(obj(summary.reflection)[state.lang]);
+  const groups = [["affirmative", "affirmativeAdvice"], ["negative", "negativeAdvice"],
+    ["topic", "topicAdvice"], ["skill", "skillReview"]];
+  const sections = groups.map(([key, label]) => {
+    const paragraphs = referencedParagraphs(reflection[key]);
+    return paragraphs ? `<h3>${msg(label)}</h3>${paragraphs}` : "";
+  }).join("");
+  return sections ? `<section class="card"><h2>${msg("reflection")}</h2>${sections}</section>` : "";
 }
 
 function mentionedIds(payload) {
@@ -339,14 +362,10 @@ function overview() {
     return `${finding ? anchor("clash",id,issueLabel(finding)) : reference(id)} <span class="muted">· ${h(judges.join(", "))}</span>`;
   });
   const conditions = list(obj(data.header).conditions);
-  const summary = list(obj(data.summary)[state.lang]).filter(str);
-  const assessment = summary.length ? `<section class="card"><h2>${state.lang === "en" ? "Overall assessment" : "総評"}</h2>
-    ${summary.map(paragraph => {
-      const linkedText = paragraph.split(/(\b(?:PLAN|Q-\d+-\d+|[ERS]-\d+|[AN]-\d+(?:\.(?:inherency|significance|solvency|uniqueness|link|impact))?)\b)/).map((part, index) =>
-        index % 2 ? reference(part) : h(part)).join("");
-      return `<p>${linkedText}</p>`;
-    }).join("")}</section>` : "";
-  return `${summaryCards}${assessment}<section class="card"><h2>${msg("plan")}</h2>
+  const summary = obj(data.summary);
+  const paragraphs = referencedParagraphs(summary[state.lang]);
+  const assessment = paragraphs ? `<section class="card"><h2>${msg("assessment")}</h2>${paragraphs}</section>` : "";
+  return `${summaryCards}${assessment}${postDebateReview(summary)}<section class="card"><h2>${msg("plan")}</h2>
     ${Object.keys(plan).length ? planText() + speechLink(links.nodes.get("PLAN")?.event) : empty()}
     ${conditions.length ? `<h3>${msg("conditions")}</h3>${items(conditions,h)}` : ""}</section>
     <section class="card"><h2>${msg("issues")}</h2>${issueList || empty()}</section>
