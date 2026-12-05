@@ -16,7 +16,9 @@ const labels = {
   both:["両側","Both sides"], basisSource:["提示者","Presented by"],
   overview:["概要","Overview"], clash:["争点","Clash"], flow:["フロー","Flow"], evidence:["証拠","Evidence"],
   transcript:["議事録","Transcript"], report:["ディベートレポート","Debate report"], topicMissing:["論題の記録なし","Motion unavailable"],
-  theme:["配色","Theme"], auto:["自動","Automatic"], light:["ライト","Light"], dark:["ダーク","Dark"],
+  translatedExcerpt:["引用の英訳","Translated excerpt"],
+  translationMissing:["英訳なし","English translation unavailable"],
+  translationNotice:["一部の英訳がありません。原文は日本語表示で確認できます。","Some English translations are unavailable. Switch to Japanese to read the original text."],
   language:["表示言語","Display language"], affirmative:["肯定側","Affirmative"], negative:["否定側","Negative"],
   assessment:["総評","Overall assessment"], reflection:["試合後の振り返り","Post-debate review"],
   affirmativeAdvice:["肯定側への助言","Advice for the affirmative"], negativeAdvice:["否定側への助言","Advice for the negative"],
@@ -77,10 +79,14 @@ const str = value => typeof value === "string" ? value : "";
 const h = value => (["string","number","boolean"].includes(typeof value) ? String(value) : "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const t = key => labels[str(key)]?.[state.lang === "en" ? 1 : 0] ?? str(key);
 const msg = key => h(t(key));
+const translations = obj(data.translations);
+const needsTranslation = value => state.lang === "en" && Object.hasOwn(translations,value);
+const translate = value => needsTranslation(value) ? translations[value] ?? t("translationMissing") : value;
+const copy = value => h(translate(value));
 const sideClass = side => side === "affirmative" ? "aff" : side === "negative" ? "neg" : "";
 const pct = n => new Intl.NumberFormat(state.lang, {style:"percent",maximumFractionDigits:1}).format(n);
 const nums = n => new Intl.NumberFormat(state.lang).format(n);
-const block = (value, css="text") => str(value) ? `<p class="${css}">${h(value)}</p>` : "";
+const block = (value, css="text") => str(value) ? `<p class="${css}">${copy(value)}</p>` : "";
 const empty = (key="none") => `<p class="muted">${msg(key)}</p>`;
 const status = key => {
   const label = Object.hasOwn(symbols,str(key)) ? key : "unrated";
@@ -98,7 +104,7 @@ const panel = (id, body) => `<section role="tabpanel" id="panel-${id}" aria-labe
 
 function phaseName(number) {
   if (!Number.isInteger(number)) return t("none");
-  if (number === 11) return t("vote");
+  if (number === data.phaseLabels.length + 1) return t("vote");
   return state.lang === "en" ? (phases[number - 1] ?? t("none")) : (list(data.phaseLabels)[number - 1] ?? t("none"));
 }
 
@@ -204,7 +210,7 @@ function reference(id) {
 
 function referencedParagraphs(paragraphs) {
   return list(paragraphs).filter(str).map(paragraph => {
-    const linkedText = paragraph.split(/(\b(?:PLAN|Q-\d+-\d+|[ERS]-\d+|J\d+|[AN]-\d+(?:\.(?:inherency|significance|solvency|uniqueness|link|impact))?)\b)/)
+    const linkedText = translate(paragraph).split(/(\b(?:PLAN|Q-\d+-\d+|[ERS]-\d+|J\d+|[AN]-\d+(?:\.(?:inherency|significance|solvency|uniqueness|link|impact))?)\b)/)
       .map((part, index) => index % 2 ? reference(part) : h(part)).join("");
     return `<p>${linkedText}</p>`;
   }).join("");
@@ -227,7 +233,7 @@ function mentionedIds(payload) {
     links.evidence.has(id) || links.nodes.has(id) || links.issues.has(id));
 }
 
-function issueLabel(issue) { return issue.id === "PLAN" ? t("plan") : str(issue.label) || issue.id; }
+function issueLabel(issue) { return issue.id === "PLAN" ? t("plan") : translate(str(issue.label)) || issue.id; }
 const argumentsFor = issue => [...links.nodes.values()].filter(node => node.issue === issue.id && node.id !== "PLAN");
 const evidencesFor = issue => [...new Set(argumentsFor(issue).flatMap(node => [...groundIds(node), str(node.target_evidence_id)].filter(Boolean)))];
 function rootIssues(ids) {
@@ -262,7 +268,7 @@ function concern(id) {
 function evidenceStatus(value) { return status(value === "contradicted" ? "contradict" : value); }
 
 function fields(rows) {
-  return `<dl>${rows.filter(([,value]) => str(value)).map(([key,value]) => `<dt>${msg(key)}</dt><dd>${h(value)}</dd>`).join("")}</dl>`;
+  return `<dl>${rows.filter(([,value]) => str(value)).map(([key,value]) => `<dt>${msg(key)}</dt><dd>${copy(value)}</dd>`).join("")}</dl>`;
 }
 function details(key, title, body, open=false, extra="") {
   return `<details class="card ${extra}" data-remember="${h(key)}"${state.expanded.get(key) ?? open ? " open" : ""}><summary>${title}</summary>${body}</details>`;
@@ -274,7 +280,7 @@ function argument(node, target=false, showId=false) {
   const grounds = list(node.grounds);
   const targetLink = node.target_id ? `<div class="meta">↳ ${reference(node.target_id)} · ${msg(node.attack_type)} · ${msg(node.target_type)}</div>` : "";
   const reasoning = fields([["warrant",node.warrant]]) +
-    items(grounds, g => `${msg(obj(g).type ?? "data")} · ${h(obj(g).content)} ${list(obj(g).evidence_ids).map(reference).join(" ")}`);
+    items(grounds, g => `${msg(obj(g).type ?? "data")} · ${copy(obj(g).content)} ${list(obj(g).evidence_ids).map(reference).join(" ")}`);
   const body = node.id === "PLAN" ? planText() : block(node.claim) + (showId && reasoning !== "<dl></dl>"
     ? `<details data-remember="clash-grounds-${h(node.id)}"${state.expanded.get("clash-grounds-"+node.id) ? " open" : ""}><summary>${msg("warrant")} · ${msg("data")}</summary>${reasoning}</details>`
     : reasoning);
@@ -285,7 +291,7 @@ function argument(node, target=false, showId=false) {
 function findingDetails(finding) {
   return fields([["reason",finding.reason],["evidenceFinding",finding.evidence],["clashFinding",finding.clash],
     ["magnitude",finding.magnitude],["likelihood",finding.likelihood],["timeframe",finding.timeframe],["weighing",finding.weighing]])
-    + items(Object.entries(obj(finding.points)), ([point, value]) => `${msg(point)} ${status(obj(value).status)} ${h(obj(value).reason)}`);
+    + items(Object.entries(obj(finding.points)), ([point, value]) => `${msg(point)} ${status(obj(value).status)} ${copy(obj(value).reason)}`);
 }
 function issueFindings(issue, prefix) {
   return votes.length ? votes.map(([id,v]) => {
@@ -308,7 +314,7 @@ function wholeJudge(id, vote) {
   const p = vote.record;
   const reason = (block(p.comparison) || empty()) + basisView(p.weighing_basis) + reviewView(p.review);
   const extra = `<p class="meta">${msg("decisive")} · ${list(p.decisive_ids).map(reference).join(" ") || msg("none")}</p>
-    <p class="meta">${msg("uncertainty")}</p>${items(list(p.uncertainties), h) || empty()}`;
+    <p class="meta">${msg("uncertainty")}</p>${items(list(p.uncertainties), copy) || empty()}`;
   return `<article id="judge-${h(id)}" tabindex="-1">${details(`judge-${id}`,
     `${msg("judge")} ${h(id)} ${sidePill(p.winner)}`, reason + extra + speechLink(vote.event), votes.length === 1)}</article>`;
 }
@@ -339,13 +345,13 @@ function overview() {
     });
     if (new Set(results.map(([,f]) => f.status)).size > 1) {
       differences.push(`<article class="subcard"><h3>${anchor("clash",issue.id,issueLabel(issue))}</h3>
-        ${items(results, ([id,f]) => `${h(id)} ${status(f.status)} ${h(f.reason)}`)}</article>`);
+        ${items(results, ([id,f]) => `${h(id)} ${status(f.status)} ${copy(f.reason)}`)}</article>`);
     }
     for (const point of Object.keys(issue.points)) {
       const findings = results.flatMap(([id, f]) => str(obj(obj(f.points)[point]).status) ? [[id, obj(f.points[point])]] : []);
       if (new Set(findings.map(([,f]) => f.status)).size <= 1) continue;
       differences.push(`<article class="subcard"><h3>${anchor("flow",`${issue.id}.${point}`,`${issueLabel(issue)} · ${t(point)}`)}</h3>
-        ${items(findings, ([id,f]) => `${h(id)} ${status(f.status)} ${h(f.reason)}`)}</article>`);
+        ${items(findings, ([id,f]) => `${h(id)} ${status(f.status)} ${copy(f.reason)}`)}</article>`);
     }
   }
   const disagreement = votes.length > 1 ? `<section class="card"><h2>${msg("differences")}</h2>
@@ -367,7 +373,7 @@ function overview() {
   const assessment = paragraphs ? `<section class="card"><h2>${msg("assessment")}</h2>${paragraphs}</section>` : "";
   return `${summaryCards}${assessment}${postDebateReview(summary)}<section class="card"><h2>${msg("plan")}</h2>
     ${Object.keys(plan).length ? planText() + speechLink(links.nodes.get("PLAN")?.event) : empty()}
-    ${conditions.length ? `<h3>${msg("conditions")}</h3>${items(conditions,h)}` : ""}</section>
+    ${conditions.length ? `<h3>${msg("conditions")}</h3>${items(conditions,copy)}` : ""}</section>
     <section class="card"><h2>${msg("issues")}</h2>${issueList || empty()}</section>
     <section class="card"><h2>${msg("decisive")}</h2>${decisiveList || empty()}</section>${disagreement}
     <section><h2>${msg("judgments")}</h2>${votes.map(([id,v]) => wholeJudge(id,v)).join("") || empty()}</section>`;
@@ -472,22 +478,23 @@ function evidenceCard(id, item) {
   const related = [...links.nodes.values()].filter(node => groundIds(node).includes(id));
   const usedIn = publicEvents.filter(e => [...relatedIds(e.payload), ...mentionedIds(e.payload)].includes(id));
   const targeted = challenges(id);
-  const showTitle = `${h(id)} · ${h(str(source.title) || t("none"))}`;
+  const showTitle = `${h(id)} · ${copy(str(source.title) || t("none"))}`;
   const badges = [...new Set(found.map(({finding}) => finding.status))].map(evidenceStatus).join("") || status("unrated");
   const body = `<div class="chips">${item.actor ? sidePill(item.actor) : ""}${item.phase ? h(phaseName(item.phase)) : ""} ${badges}${flagged ? status("review") : ""}</div>
     ${fields([["author",source.author],["publisher",source.publisher],["published_at",source.published_at],["retrieved_at",source.retrieved_at],["location",item.location]]
       .map(([key,value]) => [key,str(value) || t("none")]))}
     ${sourceLink(source.uri,t("source"))} ${speechLink(links.speeches.get(item.speech))}
-    ${str(item.excerpt) ? `<blockquote>${h(item.excerpt)}</blockquote>` : empty()}
+    ${str(item.excerpt) ? `${needsTranslation(item.excerpt) && translations[item.excerpt]
+      ? `<p class="meta">${msg("translatedExcerpt")}</p>` : ""}<blockquote>${copy(item.excerpt)}</blockquote>` : empty()}
     ${fields([["context",item.context]])}
     <h3>${msg("related")}</h3>${items([...related.map(n => nodeLink(n)+" · "+speechLink(n.event)), ...usedIn.map(speechLink)],x=>x) || empty()}
-    <h3>${msg("challenge")}</h3>${items(targeted, node => `${nodeLink(node)} · ${msg(node.attack_type)} · ${h(node.claim)} · ${speechLink(node.event)}`) || empty()}
+    <h3>${msg("challenge")}</h3>${items(targeted, node => `${nodeLink(node)} · ${msg(node.attack_type)} · ${copy(node.claim)} · ${speechLink(node.event)}`) || empty()}
     <h3>${msg("evidenceJudgment")}</h3>${found.map(({judge,vote,finding}) => details(`evidence-${id}-${judge}`,
       `${h(judge)} ${evidenceStatus(finding.status)}`,
       fields([...Object.entries(obj(finding.axes)),["effect",finding.effect]]) +
       (list(finding.checks).length ? `<h4>${msg("checks")}</h4>${items(finding.checks, raw => {
         const check = obj(raw);
-        return `${sourceLink(check.uri,t("source"))} ${h(check.query || "")} ${h(check.finding || "")}`;
+        return `${sourceLink(check.uri,t("source"))} ${copy(check.query || "")} ${copy(check.finding || "")}`;
       })}` : "") + speechLink(vote.event))).join("") || empty()}`;
   return `<article id="${h(id)}" tabindex="-1">${details(`evidence-${id}`, showTitle + " " + badges + (flagged ? status("review") : ""), body)}</article>`;
 }
@@ -500,7 +507,7 @@ function basisView(basis) {
 
 function reviewView(review) {
   if (!review) return "";
-  return fields([["judgeTasks", list(review.tasks).join(" · ")], ["judgeFocus", review.focus],
+  return fields([["judgeTasks", list(review.tasks).map(translate).join(" · ")], ["judgeFocus", review.focus],
     ["opposingArgument", review.opposing_argument], ["flipCondition", review.flip_condition]]) +
     `<p class="meta">${list(review.focus_ids).map(reference).join(" ")}</p>`;
 }
@@ -512,7 +519,7 @@ function eventView(event) {
     ...list(p.evidence).map(e => obj(e).id).filter(str), ...list(p.decisive_ids).filter(str), ...Object.keys(obj(p.assessments))])];
   const title = event.kind === "vote" ? `${msg("judge")} ${h(event.actor)}` : event.kind === "ruling" ? msg("ruling") : sidePill(event.actor);
   const position = event.kind === "vote" ? block(p.comparison) + basisView(p.weighing_basis) + reviewView(p.review) +
-    `<p>${msg("votes")} · ${sidePill(p.winner)}</p><p class="meta">${msg("uncertainty")}</p>${items(list(p.uncertainties),h) || empty()}`
+    `<p>${msg("votes")} · ${sidePill(p.winner)}</p><p class="meta">${msg("uncertainty")}</p>${items(list(p.uncertainties),copy) || empty()}`
     : event.kind === "stop" ? "" : event.kind === "ruling"
     ? speechLink(publicEvents.find(e => e.id === "S-"+String(p.event_line).padStart(4,"0"))) +
       fields([["rule",p.rule],["passage",p.passage],["effect",p.effect]])
@@ -520,7 +527,7 @@ function eventView(event) {
   const qa = list(p.qa_refs).map(reference).join(" ");
   const context = list(p.clarifications).map(raw => {
     const item = obj(raw);
-    return `<div>${reference(item.evidence_id)} ${h(item.text)}</div>`;
+    return `<div>${reference(item.evidence_id)} ${copy(item.text)}</div>`;
   }).join("");
   return `<article class="card" id="${h(event.id)}" data-speech="${h(event.id)}" tabindex="-1">
     <div class="meta">${anchor("transcript",event.id)} · ${h(phaseName(event.phase))} · ${msg(event.kind)}
@@ -547,13 +554,14 @@ function remember() {
   }
 }
 function filter() {
-  const needle = state.query.trim().normalize("NFC").toLocaleLowerCase();
+  const needle = state.query.trim().normalize("NFC").toLocaleLowerCase(state.lang);
   let total = 0;
   for (const event of publicEvents) {
     const matchesSpeaker = !state.speaker || (state.speaker === "judge" ? event.kind === "vote" : event.actor === state.speaker);
-    const text = `${event.id} ${event.actor} ${JSON.stringify(event.payload)}`.normalize("NFC").toLocaleLowerCase();
-    const visible = matchesSpeaker && (!state.phase || state.phase === String(event.phase)) && text.includes(needle);
     const card = document.getElementById(event.id);
+    const text = `${event.id} ${event.actor} ${JSON.stringify(event.payload)} ${card?.textContent ?? ""}`
+      .normalize("NFC").toLocaleLowerCase(state.lang);
+    const visible = matchesSpeaker && (!state.phase || state.phase === String(event.phase)) && text.includes(needle);
     if (card) card.hidden = !visible;
     if (visible) total += 1;
   }
@@ -603,28 +611,17 @@ function navigate() {
   target.focus({preventScroll:true});
   target.scrollIntoView({block:"start"});
 }
-function preference(key, value) {
-  try {
-    if (value !== undefined) localStorage.setItem("debate-report-"+key,value);
-    return localStorage.getItem("debate-report-"+key);
-  } catch { return null; }
-}
-let theme = preference("theme") || "auto";
-if (!["auto","light","dark"].includes(theme)) theme = "auto";
-document.documentElement.dataset.theme = theme;
-
 function build() {
   document.documentElement.lang = state.lang;
   document.title = t("report");
-  const heading = str(obj(data.header).topic) || t("topicMissing");
+  const heading = translate(str(obj(data.header).topic)) || t("topicMissing");
   const buttons = tabs.map(id => `<button role="tab" id="tab-${id}" type="button" aria-controls="panel-${id}" aria-selected="false" tabindex="-1">${msg(id)}</button>`).join("");
   root.innerHTML = `<header><div><p class="eyebrow">${msg("report")}</p><h1>${h(heading)}</h1></div>
-      <div class="controls"><button id="language" type="button" aria-label="${msg("language")}" lang="${state.lang === "en" ? "ja" : "en"}">${state.lang === "en" ? "日本語" : "English"}</button>
-      <select id="theme" aria-label="${msg("theme")}">${["auto","light","dark"].map(key=>`<option value="${key}">${msg(key)}</option>`).join("")}</select></div></header>
+      <div class="controls"><button id="language" type="button" aria-label="${msg("language")}"${state.lang === "ja" ? ' lang="en"' : ""}>${state.lang === "en" ? "Japanese" : "English"}</button></div></header>
     <nav class="tabs" role="tablist" aria-label="${msg("report")}">${buttons}</nav>
     ${data.incomplete ? `<p class="notice" role="status">${msg("warning")}</p>` : ""}
+    ${state.lang === "en" && Object.values(translations).includes(null) ? `<p class="notice" role="status">${msg("translationNotice")}</p>` : ""}
     ${panel("overview",overview())}${panel("clash",clash())}${panel("flow",flow())}${panel("evidence",evidence())}${panel("transcript",transcript())}`;
-  document.getElementById("theme").value = theme;
   filterInputs();
   flowMode(state.mode);
   navigate();
@@ -661,11 +658,6 @@ root.addEventListener("keydown", event => {
 });
 root.addEventListener("change", event => {
   const {id,value} = event.target;
-  if (id === "theme") {
-    theme = value;
-    document.documentElement.dataset.theme = theme;
-    preference("theme",theme);
-  }
   if (id === "flow-mode") flowMode(value);
   if (id === "phase-filter") { state.phase = value; filter(); }
   if (id === "speaker-filter") { state.speaker = value; filter(); }
