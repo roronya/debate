@@ -5,20 +5,6 @@
   --green: #1b6147; --amber: #80500f; --focus: #6b74df; --shadow: 0 1px 3px #16253912;
   font: 16px/1.58 system-ui, -apple-system, "Hiragino Sans", sans-serif;
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
-    --bg: #111823; --panel: #1b2533; --soft: #242f40; --ink: #eef4ff; --muted: #bac6d8;
-    --line: #3a4659; --blue: #a4c4ff; --blue-soft: #24395a; --red: #ffb1ba; --red-soft: #482b39;
-    --green: #8eddb7; --amber: #ffd291; --focus: #a6a4ff; --shadow: none;
-  }
-}
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #111823; --panel: #1b2533; --soft: #242f40; --ink: #eef4ff; --muted: #bac6d8;
-  --line: #3a4659; --blue: #a4c4ff; --blue-soft: #24395a; --red: #ffb1ba; --red-soft: #482b39;
-  --green: #8eddb7; --amber: #ffd291; --focus: #a6a4ff; --shadow: none;
-}
 * { box-sizing: border-box }
 body { margin: 0; color: var(--ink); background: var(--bg) }
 main { width: min(1200px, 100%); margin: auto; padding: 2rem clamp(1rem, 3.75vw, 3rem) 4rem }

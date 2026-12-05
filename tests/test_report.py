@@ -119,6 +119,38 @@ class ReportTest(unittest.TestCase):
             embedded = result.split(opening, 1)[1].split("</script>", 1)[0]
             self.assertEqual(stimulus, json.loads(embedded)["header"]["topic"])
 
+    def test_english_report_checks_public_translations_before_writing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            session = Path(folder)
+            source = "原文の抜粋"
+            (session / "evidence.jsonl").write_text(jsonline({
+                "id": "E-1", "excerpt": source,
+                "source": {"title": "Example", "uri": "https://example.org/資料"},
+            }), encoding="utf-8")
+            command = [sys.executable, str(SKILL / "scripts/report.py"), str(session)]
+            template = subprocess.run([*command, "--translation-template"], check=True,
+                                      capture_output=True, text=True)
+            self.assertEqual({source: None}, json.loads(template.stdout))
+            output = session / "report.html"
+            output.write_text("Previous report", encoding="utf-8")
+
+            translations = session / "report-translations.en.json"
+            translations.write_text(jsonline({source: "Excerpt 原文"}), encoding="utf-8")
+            rejected = subprocess.run([*command, "--require-english"], capture_output=True, text=True)
+            self.assertNotEqual(0, rejected.returncode)
+            self.assertIn("1 English translations missing or incomplete", rejected.stderr)
+            self.assertEqual("Previous report", output.read_text(encoding="utf-8"))
+
+            malicious = 'Translated </script><img src=x onerror="alert(1)">'
+            translations.write_text(jsonline({source: malicious}), encoding="utf-8")
+            subprocess.run([*command, "--lang", "en", "--require-english"],
+                           check=True, capture_output=True)
+            html = output.read_text(encoding="utf-8")
+            self.assertIn("<title>Debate report</title>", html)
+            self.assertIn("<noscript>This report requires JavaScript.</noscript>", html)
+            self.assertNotIn(malicious, html)
+            self.assertEqual({source: malicious}, collect(session, "en")["translations"])
+
     def test_plan_attack_requires_findings_for_new_votes_and_replays_older_votes(self):
         with tempfile.TemporaryDirectory() as folder:
             session = Path(folder)

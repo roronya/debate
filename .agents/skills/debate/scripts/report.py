@@ -2,13 +2,33 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import sys
 
-from debate import Debate, KO_SHIEN_PHASES, PHASES, atomic_write
+from debate import AXES, Debate, JUDGE_TASKS, KO_SHIEN_PHASES, PHASES, atomic_write
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
 PUBLIC = {"opening", "question", "answer", "stop", "attack", "defense", "summary", "rebuttal", "ruling", "vote"}
-
+JAPANESE = re.compile(r"[\u3005\u3040-\u30ff\u31f0-\u31ff\u3400-\u9fff\uf900-\ufaff\uff66-\uff9f\U00020000-\U000323af]")
+TASK_TRANSLATIONS = dict(zip(JUDGE_TASKS, (
+    "Causality and the scope of the evidence",
+    "Comparison with the status quo and conditions for implementation",
+    "Magnitude, distribution, and timing of impacts",
+    "How rebuttals and responses change what was established",
+    "How uncertainty affects the weighing of arguments",
+), strict=True))
+PAGE_TEXT = {
+    "ja": ("ディベートレポート", "このレポートの閲覧にはJavaScriptが必要です。"),
+    "en": ("Debate report", "This report requires JavaScript."),
+}
+TEXT_FIELDS = {
+    "topic", "conditions", "text", "definition", "implementation", "label",
+    "claim", "content", "warrant", "weighing", "rule", "passage", "effect",
+    "title", "author", "publisher", "published_at", "retrieved_at", "location",
+    "excerpt", "context", "comparison", "uncertainties", "criterion", "reason",
+    "focus", "opposing_argument", "flip_condition", "tasks", "evidence", "clash",
+    "magnitude", "likelihood", "timeframe", "query", "finding", *AXES,
+}
 
 
 def invalid_constant(value):
@@ -39,7 +59,51 @@ def speech_record(item, line):
 
 def overview_summary(session):
     path = session / "overview-summary.json"
-    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    summary = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    return {lang: summary[lang] for lang in PAGE_TEXT
+            if isinstance(summary, dict) and isinstance(summary.get(lang), list)}
+
+
+def english_text(value):
+    return isinstance(value, str) and bool(value.strip()) and not JAPANESE.search(value)
+
+
+def japanese_texts(value, field=None):
+    if isinstance(value, dict):
+        for key, child in value.items():
+            yield from japanese_texts(child, key)
+    if isinstance(value, list):
+        for child in value:
+            yield from japanese_texts(child, field)
+    if field in TEXT_FIELDS and isinstance(value, str) and JAPANESE.search(value):
+        yield value
+
+
+def english_summary(summary):
+    japanese = summary.get("ja", [])
+    english = summary.get("en", [])
+    return [
+        english[i] if i < len(english) and english_text(english[i]) else paragraph
+        for i, paragraph in enumerate(japanese)
+    ] + [text for text in english[len(japanese):] if isinstance(text, str)]
+
+
+def report_translations(session, header, events, evidence, summary):
+    path = session / "report-translations.en.json"
+    saved = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    if not isinstance(saved, dict):
+        raise ValueError(f"{path.name} must map source strings to translations")
+    public = [{"topic": header.get("topic"), "conditions": header.get("conditions")},
+              events, evidence]
+    required = dict.fromkeys(japanese_texts(public))
+    for text in summary:
+        if isinstance(text, str) and JAPANESE.search(text):
+            required[text] = None
+    for text in required:
+        translation = TASK_TRANSLATIONS.get(text, saved.get(text))
+        if english_text(translation):
+            required[text] = translation
+    return required
 
 
 def collect(session, language):
@@ -65,19 +129,27 @@ def collect(session, language):
         fallback_evidence = [item for _, item in evidence_rows]
     if winner is None:
         events = [event for event in events if event["kind"] != "vote"]
+    summary = overview_summary(session) if winner else {}
+    summary = {**summary, "en": english_summary(summary)}
     return {
-        "summary": overview_summary(session) if winner else {},
+        "summary": summary,
+        "translations": report_translations(session, header, events, fallback_evidence, summary["en"]),
         "language": language, "header": header, "events": events, "winner": winner,
         "phaseLabels": [item[2] for item in (KO_SHIEN_PHASES if header.get("version") == 2 else PHASES)], "incomplete": incomplete,
         "malformed": malformed, "backupEvidence": fallback_evidence,
     }
 
 
-def render_report(session, language="ja"):
-    return render_html(collect(session, language), language)
+def render_report(session, language="ja", require_english=False):
+    data = collect(session, language)
+    missing = sum(value is None for value in data["translations"].values())
+    if require_english and missing:
+        raise ValueError(f"{missing} English translations missing or incomplete. Run --translation-template.")
+    return render_html(data, language)
 
 
 def render_html(data, language):
+    title, noscript = PAGE_TEXT[language]
     settings = json.dumps(data, ensure_ascii=False, allow_nan=False)
     # The script element is a raw-text HTML context, including for JSON.
     settings = settings.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
@@ -89,10 +161,10 @@ def render_html(data, language):
         '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
         "script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
         "base-uri 'none'; form-action 'none'\">"
-        "<title>ディベートレポート · Debate report</title><style>"
+        f"<title>{title}</title><style>"
         + (ASSETS / "report.css").read_text(encoding="utf-8")
         + '</style></head><body><main id="report"></main>'
-        '<noscript>このレポートの閲覧にはJavaScriptが必要です。 This report requires JavaScript.</noscript>'
+        f'<noscript>{noscript}</noscript>'
         '<script id="report-data" type="application/json">' + settings + "</script><script>"
         + (ASSETS / "report.js").read_text(encoding="utf-8") + "\n</script></body></html>\n"
     )
@@ -102,12 +174,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("session", type=Path, help="directory containing transcript.jsonl")
     parser.add_argument("--lang", choices=("ja", "en"), default="ja")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--translation-template", action="store_true",
+                       help="print the public source strings and their existing English translations as JSON")
+    modes.add_argument("--require-english", action="store_true",
+                       help="fail if any English translation is missing or incomplete")
     args = parser.parse_args()
     if not args.session.is_dir():
         parser.error("session directory not found")
     output = args.session / "report.html"
     try:
-        atomic_write(output, render_report(args.session, args.lang))
+        if args.translation_template:
+            json.dump(collect(args.session, args.lang)["translations"], sys.stdout, ensure_ascii=False, indent=2)
+            print()
+            return
+        atomic_write(output, render_report(args.session, args.lang, args.require_english))
     except (OSError, ValueError) as error:
         sys.exit(f"report: {error}")
     print(output)
