@@ -125,6 +125,15 @@ def report_translations(session, header, events, evidence, summary):
     return required
 
 
+def clash_summary(session):
+    try:
+        summary = json.loads((session / "clash-summary.json").read_text(encoding="utf-8"),
+                             parse_constant=invalid_constant)
+    except (OSError, ValueError):
+        return {}
+    return summary if isinstance(summary, dict) else {}
+
+
 def collect(session, language):
     lines, malformed = records(session / "transcript.jsonl")
     header = next((item for _, item in lines if item.get("kind") == "start"), {})
@@ -152,6 +161,7 @@ def collect(session, language):
     return {
         "summary": summary,
         "translations": report_translations(session, header, events, fallback_evidence, summary),
+        "clashSummary": clash_summary(session) if winner else {},
         "language": language, "header": header, "events": events, "winner": winner,
         "phaseLabels": [item[2] for item in (KO_SHIEN_PHASES if header.get("version") == 2 else PHASES)], "incomplete": incomplete,
         "malformed": malformed, "backupEvidence": fallback_evidence,
