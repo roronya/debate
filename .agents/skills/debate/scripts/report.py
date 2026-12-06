@@ -42,6 +42,15 @@ def overview_summary(session):
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
+def clash_summary(session):
+    try:
+        summary = json.loads((session / "clash-summary.json").read_text(encoding="utf-8"),
+                             parse_constant=invalid_constant)
+    except (OSError, ValueError):
+        return {}
+    return summary if isinstance(summary, dict) else {}
+
+
 def collect(session, language):
     lines, malformed = records(session / "transcript.jsonl")
     header = next((item for _, item in lines if item.get("kind") == "start"), {})
@@ -67,6 +76,7 @@ def collect(session, language):
         events = [event for event in events if event["kind"] != "vote"]
     return {
         "summary": overview_summary(session) if winner else {},
+        "clashSummary": clash_summary(session) if winner else {},
         "language": language, "header": header, "events": events, "winner": winner,
         "phaseLabels": [item[2] for item in (KO_SHIEN_PHASES if header.get("version") == 2 else PHASES)], "incomplete": incomplete,
         "malformed": malformed, "backupEvidence": fallback_evidence,

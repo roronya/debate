@@ -25,6 +25,14 @@ const labels = {
   drawback:["デメリット","Drawback"], concerns:["要確認の証拠","Evidence to review"],
   concernRule:["未検証・誤引用、明示された懸念、証拠への反駁のいずれかがある資料を1件ずつ数えます。","Counts each source once when it is unverified, misquoted, explicitly flagged, or challenged."],
   decisive:["勝敗を分けた論点","Decisive arguments"], judgments:["ジャッジの判定理由","Judges’ reasons"],
+  noFinding:["判断の記録なし","No finding recorded"],
+  affirmativeEdge:["肯定側が優勢","Affirmative edge"], negativeEdge:["否定側が優勢","Negative edge"],
+  dividedClash:["評価が分かれた","Judges divided"], unresolvedClash:["決着なし","Unresolved"],
+  judgmentExcerpts:["確定票の記述では","The ballots record"],
+  planClashes:["プランへの反駁","Plan challenges"],
+  openFlow:["該当する攻防をフローで見る","Open the exchange in Flow"],
+  noRebuttal:["対応する反駁の記録なし","No linked rebuttal recorded"],
+  openingPoints:["立論の要素ごとの争点","Clashes by element of the case"],
   planEvaluation:["プランへの反論についての判定理由","Judges’ findings on plan challenges"],
   differences:["ジャッジ間の見解の相違","Differences between judges"],
   splitVotes:["投票先が分かれました。各ジャッジの比較衡量を参照できます。","The vote was split. Each judge’s weighing is shown."],
@@ -55,7 +63,7 @@ const labels = {
   effect:["判定への影響","Effect on verdict"], vertical:["縦型フロー","Vertical flow"], horizontal:["横型フローシート","Horizontal flowsheet"],
   matrixHint:["表は横にスクロールできます。","Scroll sideways to read all phases."],
   phase:["フェーズ","Phase"], speaker:["発言者","Speaker"], search:["キーワードまたは発言ID","Keyword or speech ID"], all:["すべて","All"],
-  displayed:["件表示","shown"], structured:["構造化された論証","Structured arguments"], noPosition:["この争点に紐付く発言なし","No linked speech on this clash"],
+  displayed:["件表示","shown"], structured:["構造化された論証","Structured arguments"],
   noText:["本文の記録なし","Speech text unavailable"], generalSummary:["論点IDのない総括","Summary without linked issue IDs"]
 };
 const symbols = {
@@ -247,16 +255,14 @@ function details(key, title, body, open=false, extra="") {
 
 function nodeLink(node) { return anchor("flow", node.id); }
 function planText() { return fields([["definition",plan.definition],["implementation",plan.implementation]]); }
-function argument(node, target=false, showId=false) {
+function argument(node, target=false) {
   const grounds = list(node.grounds);
   const targetLink = node.target_id ? `<div class="meta">↳ ${reference(node.target_id)} · ${msg(node.attack_type)} · ${msg(node.target_type)}</div>` : "";
   const reasoning = fields([["warrant",node.warrant]]) +
     items(grounds, g => `${msg(obj(g).type ?? "data")} · ${h(obj(g).content)} ${list(obj(g).evidence_ids).map(reference).join(" ")}`);
-  const body = node.id === "PLAN" ? planText() : block(node.claim) + (showId && reasoning !== "<dl></dl>"
-    ? `<details data-remember="clash-grounds-${h(node.id)}"${state.expanded.get("clash-grounds-"+node.id) ? " open" : ""}><summary>${msg("warrant")} · ${msg("data")}</summary>${reasoning}</details>`
-    : reasoning);
+  const body = node.id === "PLAN" ? planText() : block(node.claim) + reasoning;
   return `<article class="argument" data-side="${h(node.side)}"${target ? ` id="${h(node.id)}" tabindex="-1"` : ""}>
-    <div class="meta">${node.key ? `${msg(node.key)} · ` : ""}${showId ? nodeLink(node) : h(node.id)} · ${target ? h(phaseName(node.event.phase)) + " · " : ""}${speechLink(node.event)}</div>
+    <div class="meta">${node.key ? `${msg(node.key)} · ` : ""}${h(node.id)} · ${target ? h(phaseName(node.event.phase)) + " · " : ""}${speechLink(node.event)}</div>
     ${targetLink}${body}${node.target_evidence_id ? evidenceLinks([node.target_evidence_id]) : ""}</article>`;
 }
 function findingDetails(finding) {
@@ -353,22 +359,72 @@ function overview() {
     <section class="card"><h2>${msg("decisive")}</h2>${decisiveList || empty()}</section>${disagreement}
     <section><h2>${msg("judgments")}</h2>${votes.map(([id,v]) => wholeJudge(id,v)).join("") || empty()}</section>`;
 }
+function clashJudgment(side, note, findingFor, fallback="") {
+  const summary = str(note.summary).trim();
+  const narrative = reason => (summary ? "" : fallback) +
+    block([summary, reason].filter(Boolean).join(state.lang === "en" ? " " : ""));
+  if (!votes.length) return empty("pending") + narrative("");
+  const counts = {established:0, partial:0, failed:0, noFinding:0};
+  const excerpts = new Map();
+  for (const [, vote] of votes) {
+    const finding = obj(findingFor(vote.record));
+    const outcome = ["established","partial","failed"].includes(finding.status) ? finding.status : "noFinding";
+    counts[outcome]++;
+    if (outcome !== "noFinding" && !excerpts.has(outcome) && str(finding.reason).trim()) {
+      excerpts.set(outcome, finding.reason);
+    }
+  }
+  const opposingSide = side === "affirmative" ? "negative" : "affirmative";
+  const leader = counts.established > votes.length / 2 ? side
+    : counts.failed > votes.length / 2 ? opposingSide : "";
+  const recorded = ["established","partial","failed"].filter(key => counts[key]);
+  const outcome = leader ? leader + "Edge"
+    : recorded.length > 1 ? "dividedClash"
+    : recorded.length ? "unresolvedClash" : "noFinding";
+  const breakdown = [...recorded, "noFinding"].filter(key => counts[key])
+    .map(key => state.lang === "en" ? `${t(key)} (${nums(counts[key])})` : `${t(key)} ${nums(counts[key])}名`);
+  const reasons = recorded.filter(key => excerpts.has(key))
+    .map(key => state.lang === "en" ? `${t(key)} “${excerpts.get(key)}”` : `${t(key)}「${excerpts.get(key)}」`);
+  const reason = recorded.length ? str(note.judgment).trim() || (reasons.length
+    ? t("judgmentExcerpts") + (state.lang === "en" ? ` ${reasons.join(", ")}.` : `${reasons.join("、")}。`) : "") : "";
+  return `<div class="clash-outcome">
+    <div class="chips"><strong class="pill ${sideClass(leader)}">${msg(outcome)}</strong>
+    ${recorded.length ? `<span class="meta">${h(new Intl.ListFormat(state.lang).format(breakdown))}</span>` : ""}</div></div>${narrative(reason)}`;
+}
+
 function clash() {
-  const rows = [...links.issues.values()];
-  return rows.map(issue => {
+  const summaries = obj(obj(data.clashSummary)[state.lang]);
+  return [...links.issues.values()].map(issue => {
+    const notes = obj(summaries[issue.id]);
     const records = argumentsFor(issue);
     const isPlan = issue.id === "PLAN";
-    if (isPlan) records.unshift(links.nodes.get("PLAN"));
-    const column = side => `<div><h3>${sidePill(side)}</h3>
-      ${records.filter(n => n.side === side).map(n => argument(n,false,true)).join("") || empty("noPosition")}</div>`;
-    const singlePlan = isPlan && !records.some(node => ["attack","rebuttal"].includes(node.kind) && node.side === "negative");
-    const sides = singlePlan ? planText() + speechLink(issue.origin)
-      : `<div class="split">${column("affirmative")}${column("negative")}</div>`;
-    const findings = isPlan ? planFindings("clash") : issueFindings(issue,"clash");
-    return `<article class="card" id="clash-${h(issue.id)}" tabindex="-1">
-      <h2>${h(issueLabel(issue))}</h2>${sides}
-      ${evidencesFor(issue).length ? `<h3>${msg("evidence")}</h3>${evidenceLinks(evidencesFor(issue))}` : ""}
-      ${findings ? `<h3>${msg(isPlan ? "planEvaluation" : "judgments")}</h3>${findings}` : ""}</article>`;
+    const attacks = records.filter(node => node.target_id === "PLAN");
+    const issueFinding = vote => obj(obj(vote.issues)[issue.id]);
+    const narrative = isPlan ? block(notes.summary) || planText() : clashJudgment(issue.side, notes, issueFinding);
+    const elements = (isPlan ? attacks : flowPoints(issue)).map(node => {
+      const key = isPlan ? node.id : node.key;
+      const note = obj(obj(notes.points)[key]);
+      const replies = records.filter(reply => reply.target_id === node.id);
+      const digest = block(node.claim) +
+        (replies.length ? items(replies, reply => `${sidePill(reply.side)} ${h(reply.claim)}`) : empty("noRebuttal"));
+      const exchange = isPlan ? clashJudgment(node.side, note, vote => obj(vote.plan_evaluation)[key], digest)
+        : votes.length ? clashJudgment(issue.side, note, vote => obj(issueFinding(vote).points)[key], digest)
+        : block(note.summary) || digest;
+      const label = isPlan ? t("rebuttal") : t(key);
+      return `<section class="clash-point">${str(note.title) ? meta(label) : ""}
+        <h4>${h(str(note.title) || label)}</h4>${exchange}
+        <p class="clash-flow">${anchor("flow",node.id,t("openFlow"))}</p></section>`;
+    }).join("");
+    const title = str(notes.title);
+    const caseLabel = isPlan ? "" : `${t(issue.side)} · ${t(issue.side === "affirmative" ? "merit" : "drawback")}`;
+    const evidence = evidenceLinks(evidencesFor(issue));
+    return `<article class="card clash-card" id="clash-${h(issue.id)}" tabindex="-1">
+      ${caseLabel ? meta(caseLabel) : ""}
+      <h2>${h(title || issueLabel(issue))}</h2>
+      ${narrative}
+      ${elements ? `<section class="clash-section"><h3>${msg(isPlan ? "planClashes" : "openingPoints")}</h3>${elements}</section>` : ""}
+      ${evidence ? `<section class="clash-section"><h3>${msg("evidence")}</h3>${evidence}</section>` : ""}
+      <p class="clash-flow">${anchor("flow",issue.id,t("openFlow"))}</p></article>`;
   }).join("") || empty();
 }
 function exchangeView({q,a}) {

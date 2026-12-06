@@ -49,8 +49,7 @@ details.card > summary { margin: 0; font-weight: 670 }
 details[open] > summary { margin-bottom: .75rem }
 summary { cursor: pointer; overflow-wrap: anywhere }
 a:target, [data-current="true"] { outline: 2px solid var(--focus); outline-offset: 3px; scroll-margin-top: 1rem }
-.split, .metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; align-items: start }
-.metrics { align-items: stretch }
+.metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem }
 .metrics .card { min-height: 8rem }
 .metric { font-weight: 700; font-size: 1.35rem; margin-bottom: .35rem }
 .vote-bar { display: flex; height: .55rem; background: var(--soft); border-radius: 2rem; overflow: hidden; margin: .7rem 0 }
@@ -63,6 +62,13 @@ a:target, [data-current="true"] { outline: 2px solid var(--focus); outline-offse
 .subcard, .argument { border: 1px solid var(--line); background: var(--panel); border-radius: .45rem; padding: .7rem; margin: .55rem 0; overflow-wrap: anywhere }
 .argument[data-side="affirmative"] { border-inline-start: 3px solid var(--blue) }
 .argument[data-side="negative"] { border-inline-start: 3px solid var(--red) }
+.clash-card > h2 { margin-top: .5rem; overflow-wrap: anywhere }
+.clash-section { margin: 1rem 0 }
+.clash-point { border-top: 1px solid var(--line); padding-block: .8rem; overflow-wrap: anywhere }
+.clash-point > .meta { margin-bottom: .2rem }
+.clash-outcome { margin: .5rem 0 .85rem }
+.clash-outcome .pill { font-size: .92rem }
+.clash-flow { font-size: .86rem; margin: .6rem 0 0 }
 .text, blockquote { white-space: pre-wrap; overflow-wrap: anywhere }
 blockquote { border-inline-start: 3px solid var(--line); margin: .55rem 0; padding: .3rem .65rem; background: var(--soft) }
 ul, dl { margin: .45rem 0; padding-inline-start: 1.2rem }
@@ -81,7 +87,6 @@ th:first-child { position: sticky; inset-inline-start: 0 }
 @media (max-width: 630px) {
   main { padding-top: 1rem }
   header { flex-direction: column; gap: .45rem }
-  .split { grid-template-columns: minmax(0, 1fr) }
   .tabs { gap: .12rem }
   .tabs button { padding: .45rem .48rem; font-size: .85rem }
   .metrics { gap: .5rem }
